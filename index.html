@@ -709,6 +709,9 @@
         <!-- Лобби мультиплеера (WebSocket без VPN) -->
         <div class="mp-box" id="mpBox">
             <div class="mp-title">Мультиплеер 1 vs 1 (WebSocket • Без VPN)</div>
+            <div class="mp-row">
+                <input type="text" class="mp-input" id="mpServerInput" placeholder="wss://...trycloudflare.com" style="width: 100%; max-width: 420px; text-transform: none; letter-spacing: 0.5px; font-size: 12px; font-weight: 500;">
+            </div>
             <div class="mp-row" id="mpJoinControls">
                 <button type="button" class="mp-btn" id="mpCreateBtn">Создать лобби</button>
                 <input type="text" class="mp-input" id="mpCodeInput" maxlength="6" placeholder="КОД">
@@ -1708,8 +1711,20 @@
     // =========================================================================
     // 8.5. МУЛЬТИПЛЕЕР НА WEBSOCKET (РАБОТАЕТ БЕЗ VPN ПО ПОРТУ 443)
     // =========================================================================
-    // ЗАМЕНИТЕ URL ниже на адрес вашего задеплоенного relay_server.js (wss://...)
+    // Адрес сервера берётся из поля в лобби (автосохранение в localStorage)
     const MP_WS_URL = 'wss://granny3d-relay.onrender.com';
+
+    function getMpWsUrl() {
+        const input = document.getElementById('mpServerInput');
+        let raw = (input ? input.value.trim() : '') || localStorage.getItem('granny_mp_ws_url') || MP_WS_URL;
+        if (raw.startsWith('https://')) raw = 'wss://' + raw.slice(8);
+        else if (raw.startsWith('http://')) raw = 'ws://' + raw.slice(7);
+        else if (!raw.startsWith('ws://') && !raw.startsWith('wss://')) raw = 'wss://' + raw;
+        raw = raw.replace(/\/+$/, '');
+        try { localStorage.setItem('granny_mp_ws_url', raw); } catch (_) {}
+        if (input) input.value = raw;
+        return raw;
+    }
 
     let mp = {
         active: false, isHost: false, roomCode: '', ws: null,
@@ -1771,7 +1786,8 @@
 
     function connectWs(onOpen) {
         if (mp.ws) { try { mp.ws.close(); } catch (_) {} mp.ws = null; }
-        const ws = new WebSocket(MP_WS_URL);
+        const wsUrl = getMpWsUrl();
+        const ws = new WebSocket(wsUrl);
         mp.ws = ws;
         ws.onopen = () => onOpen(ws);
         ws.onmessage = (ev) => {
@@ -2583,6 +2599,10 @@
     document.getElementById('mpJoinBtn').addEventListener('click', joinMpLobby);
     document.getElementById('mpLeaveBtn').addEventListener('click', leaveMpRoom);
     document.getElementById('mpStartBtn').addEventListener('click', startMpMatchAsHost);
+    const mpServerInputEl = document.getElementById('mpServerInput');
+    if (mpServerInputEl) {
+        try { mpServerInputEl.value = localStorage.getItem('granny_mp_ws_url') || MP_WS_URL; } catch (_) { mpServerInputEl.value = MP_WS_URL; }
+    }
     document.getElementById('mpCodeDisplay').addEventListener('click', () => {
         const txt = document.getElementById('mpCodeDisplay').textContent;
         const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
