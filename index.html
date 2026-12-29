@@ -1954,8 +1954,21 @@
     }
 
     const MP_PREFIX = 'granny3d-p2p-';
+    const MP_SIGNAL_SERVERS = [
+        null, // дефолтный облачный PeerJS
+        { host: '0.peerjs.com', port: 443, path: '/', secure: true }
+    ];
+    const MP_RTC_CONFIG = {
+        iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' }
+        ]
+    };
+
     let mp = {
         active: false, isHost: false, roomCode: '', peer: null, conn: null,
+        signalIdx: 0,
         role: 'survivor', remoteReady: false, syncTimer: 0, freezeTimer: 0,
         attackCooldown: 0, highlightTimer: 0, highlightPos: new THREE.Vector3(),
         remoteState: { x: -7.5, y: FLOOR2_Y, z: -4.5, yaw: 0, hidden: false }
@@ -2039,22 +2052,66 @@
         leaveMpRoom();
         if (currentDiffKey === 'practice') currentDiffKey = 'normal';
         const code = genRoomCode();
-        mp.roomCode = code; mp.isHost = true;
-        setMpStatus('Создание комнаты...');
-        const peer = new Peer(MP_PREFIX + code, { debug: 0 });
-        mp.peer = peer;
-        peer.on('open', () => {
-            document.getElementById('mpJoinControls').style.display = 'none';
-            document.getElementById('mpLobbyInfo').style.display = 'block';
-            document.getElementById('mpCodeDisplay').textContent = code;
-            document.getElementById('mpPlayersCount').textContent = '1 / 2';
-            setMpStatus(`Лобби создано! Сообщите код ${code} второму игроку.`);
-        });
-        peer.on('connection', conn => {
-            if (mp.conn && mp.conn.open) { conn.close(); return; }
-            setupMpConnection(conn);
-        });
-        peer.on('error', err => setMpStatus('Ошибка P2P: ' + (err?.type || 'не удалось создать')));
+        mp.roomCode = code; mp.isHost = true; mp.signalIdx = 0;
+        const startPeer = (idx) => {
+            const srv = MP_SIGNAL_SERVERS[idx];
+            const opts = Object.assign({ debug: 0, config: MP_RTC_CONFIG }, srv || {});
+            setMpStatus(idx === 0 ? 'Создание комнаты...' : 'Пробую резервный сервер...');
+            const peer = new Peer(MP_PREFIX + code, opts);
+            mp.peer = peer;
+            peer.on('open', () => {
+                document.getElementById('mpJoinControls').style.display = 'none';
+                document.getElementById('mpLobbyInfo').style.display = 'block';
+                document.getElementById('mpCodeDisplay').textContent = code;
+                document.getElementById('mpPlayersCount').textContent = '1 / 2';
+                setMpStatus(`Лобби создано! Сообщите код ${code} второму игроку.`);
+            });
+            peer.on('connection', conn => {
+                if (mp.conn && mp.conn.open) { conn.close(); return; }
+                setupMpConnection(conn);
+            });
+            peer.on('error', err => {
+                if ((err?.type === 'network' || err?.type === 'server-error') && idx + 1 < MP_SIGNAL_SERVERS.length) {
+                    try { peer.destroy(); } catch (_) {}
+                    startPeer(idx + 1);
+                    return;
+                }
+                setMpStatus('Ошибка P2P: ' + (err?.type || 'не удалось создать') + ' (может потребоваться TURN/VPN)');
+            });
+        };
+        startPeer(0);
+    }
+
+    function joinMpLobby() {
+        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
+        const raw = document.getElementById('mpCodeInput').value.trim().toUpperCase();
+        if (raw.length < 4) { setMpStatus('Введите корректный код комнаты.'); return; }
+        leaveMpRoom();
+        mp.roomCode = raw; mp.isHost = false; mp.signalIdx = 0;
+        const connectPeer = (idx) => {
+            const srv = MP_SIGNAL_SERVERS[idx];
+            const opts = Object.assign({ debug: 0, config: MP_RTC_CONFIG }, srv || {});
+            setMpStatus(`Подключение к ${raw}...`);
+            const peer = new Peer(opts);
+            mp.peer = peer;
+            peer.on('open', () => {
+                document.getElementById('mpJoinControls').style.display = 'none';
+                document.getElementById('mpLobbyInfo').style.display = 'block';
+                document.getElementById('mpCodeDisplay').textContent = raw;
+                document.getElementById('mpPlayersCount').textContent = '1 / 2';
+                const conn = peer.connect(MP_PREFIX + raw, { reliable: true });
+                setupMpConnection(conn);
+            });
+            peer.on('error', err => {
+                if ((err?.type === 'network' || err?.type === 'server-error') && idx + 1 < MP_SIGNAL_SERVERS.length) {
+                    try { peer.destroy(); } catch (_) {}
+                    connectPeer(idx + 1);
+                    return;
+                }
+                setMpStatus('Комната не найдена или недоступна.');
+            });
+        };
+        connectPeer(0);
     }
 
     function joinMpLobby() {
