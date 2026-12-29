@@ -1,0 +1,2847 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Granny 3D — Полное издание с мультиплеером</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --bg: #040406;
+            --blood: #9e1b1b;
+            --blood-bright: #e02828;
+            --gold: #ffd166;
+            --text: #ece4d8;
+            --muted: #988f86;
+            --panel: rgba(9, 8, 12, 0.86);
+            --border: rgba(190, 165, 138, 0.25);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', system-ui, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            background: radial-gradient(circle at center, transparent 45%, rgba(0, 0, 0, 0.85) 100%);
+            z-index: 4;
+        }
+
+        #dangerFlash {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            box-shadow: inset 0 0 180px rgba(210, 12, 12, 0);
+            background: rgba(160, 0, 0, 0);
+            transition: background 0.12s ease;
+            z-index: 5;
+        }
+
+        #hideMask {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            display: none;
+            z-index: 6;
+            background: linear-gradient(
+                90deg,
+                rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.94) 17%,
+                transparent 21%, transparent 45%,
+                rgba(0, 0, 0, 0.9) 48%, rgba(0, 0, 0, 0.9) 52%,
+                transparent 55%, transparent 79%,
+                rgba(0, 0, 0, 0.94) 83%, rgba(0, 0, 0, 0.94) 100%
+            );
+        }
+
+        #hideMask.bed {
+            background: linear-gradient(
+                180deg,
+                rgba(0, 0, 0, 0.97) 0%, rgba(0, 0, 0, 0.96) 35%,
+                transparent 42%, transparent 78%,
+                rgba(0, 0, 0, 0.95) 84%, rgba(0, 0, 0, 0.98) 100%
+            );
+        }
+
+        #hud {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 10;
+            display: none;
+            padding: 16px 20px;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+        }
+
+        .hud-bottom {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 12px;
+        }
+
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+        }
+
+        .day-title {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 28px;
+            font-weight: 700;
+            line-height: 1;
+            letter-spacing: 1px;
+        }
+
+        .day-sub {
+            font-size: 11px;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 1.3px;
+            margin-top: 4px;
+        }
+
+        .status-badges {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .badge {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 6px 12px;
+            font-size: 12px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            color: #d9d0c5;
+        }
+
+        .badge.active {
+            border-color: rgba(255, 210, 120, 0.6);
+            color: #ffe2a3;
+        }
+
+        .noise-bar-wrap {
+            width: 58px;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.12);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        #noiseBarFill {
+            height: 100%;
+            width: 0%;
+            background: #6ab06e;
+            transition: width 0.1s linear, background 0.15s ease;
+        }
+
+        .held-card {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 235px;
+        }
+
+        .held-icon {
+            font-size: 26px;
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .held-meta {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .held-label {
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--muted);
+        }
+
+        .held-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .objectives {
+            font-size: 12px;
+            line-height: 1.48;
+            max-width: 350px;
+        }
+
+        .obj-title {
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1.2px;
+            color: var(--muted);
+            margin-bottom: 4px;
+        }
+
+        .obj-item {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            color: #d6ccc0;
+        }
+
+        .obj-item.done {
+            text-decoration: line-through;
+            color: #79cc7d;
+            opacity: 0.85;
+        }
+
+        .obj-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #d92626;
+            flex-shrink: 0;
+        }
+
+        .obj-item.done .obj-dot {
+            background: #79cc7d;
+        }
+
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            margin-left: -3px;
+            margin-top: -3px;
+            border-radius: 50%;
+            background: rgba(244, 236, 224, 0.78);
+            box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+            pointer-events: none;
+            z-index: 11;
+            display: none;
+            transition: transform 0.12s ease, background 0.12s ease;
+        }
+
+        #crosshair.hover {
+            transform: scale(1.9);
+            background: var(--gold);
+        }
+
+        #prompt {
+            position: fixed;
+            top: calc(50% + 26px);
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(10, 9, 13, 0.92);
+            border: 1px solid rgba(255, 209, 102, 0.55);
+            color: #f8efe0;
+            padding: 7px 16px;
+            border-radius: 999px;
+            font-size: 13px;
+            font-weight: 500;
+            display: none;
+            pointer-events: none;
+            z-index: 12;
+            white-space: nowrap;
+        }
+
+        #toast {
+            position: fixed;
+            top: 84px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(22, 10, 10, 0.94);
+            border: 1px solid rgba(210, 55, 55, 0.5);
+            color: #f6e1e1;
+            padding: 8px 18px;
+            border-radius: 8px;
+            font-size: 13px;
+            opacity: 0;
+            transition: opacity 0.25s ease;
+            pointer-events: none;
+            z-index: 14;
+            text-align: center;
+            max-width: 82vw;
+        }
+
+        #toast.show { opacity: 1; }
+
+        #noteModal {
+            position: fixed;
+            inset: 0;
+            z-index: 26;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.72);
+            padding: 20px;
+        }
+
+        .note-paper {
+            max-width: 480px;
+            width: 100%;
+            background: #dfd1b8;
+            color: #261b12;
+            border-radius: 10px;
+            padding: 24px 28px;
+            box-shadow: 0 22px 60px rgba(0, 0, 0, 0.85);
+            font-family: 'Cormorant Garamond', serif;
+        }
+
+        .note-paper h3 {
+            font-size: 28px;
+            margin-bottom: 10px;
+            border-bottom: 1px solid rgba(38, 27, 18, 0.25);
+            padding-bottom: 6px;
+        }
+
+        .note-paper p {
+            font-size: 20px;
+            line-height: 1.45;
+            margin-bottom: 18px;
+        }
+
+        .note-close {
+            background: #3a1414;
+            color: #f7efe2;
+            border: none;
+            padding: 8px 20px;
+            border-radius: 7px;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            text-align: center;
+            padding: 24px 20px;
+            background: radial-gradient(circle at center, rgba(16, 6, 8, 0.65) 0%, rgba(3, 3, 5, 0.95) 100%);
+            overflow-y: auto;
+        }
+
+        .title {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: clamp(44px, 8vw, 88px);
+            font-weight: 700;
+            letter-spacing: 8px;
+            color: #ece0d0;
+            text-shadow: 0 0 38px rgba(158, 27, 27, 0.78), 0 6px 0 #1c0505;
+            line-height: 1;
+        }
+
+        .subtitle {
+            font-size: 12px;
+            letter-spacing: 3.5px;
+            text-transform: uppercase;
+            color: #b4a296;
+            margin: 8px 0 16px;
+        }
+
+        .diff-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            margin-bottom: 10px;
+            max-width: 740px;
+        }
+
+        .diff-btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(190, 165, 138, 0.28);
+            color: #d6ccc0;
+            font-family: 'Inter', sans-serif;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 7px 14px;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+
+        .diff-btn:hover { background: rgba(255, 255, 255, 0.12); transform: translateY(-1px); }
+        .diff-btn.active {
+            background: linear-gradient(180deg, rgba(171, 29, 29, 0.85) 0%, rgba(94, 10, 10, 0.9) 100%);
+            border-color: #de4646;
+            color: #fff6ed;
+            box-shadow: 0 0 18px rgba(190, 22, 22, 0.45);
+        }
+
+        .diff-desc {
+            font-size: 12px;
+            color: #cfc3b6;
+            margin-bottom: 14px;
+            max-width: 580px;
+            min-height: 18px;
+        }
+
+        .btn {
+            background: linear-gradient(180deg, #ab1d1d 0%, #5e0a0a 100%);
+            border: 1px solid #de4646;
+            color: #fff6ed;
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 24px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            padding: 10px 42px;
+            border-radius: 10px;
+            cursor: pointer;
+            box-shadow: 0 10px 30px rgba(120, 10, 10, 0.55);
+            transition: transform 0.15s ease, box-shadow 0.2s ease;
+        }
+
+        .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 36px rgba(190, 22, 22, 0.72); }
+
+        .btn-secondary {
+            margin-top: 12px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(200, 180, 160, 0.3);
+            color: #e2d8cc;
+            font-family: 'Inter', sans-serif;
+            font-size: 14px;
+            letter-spacing: 1px;
+            padding: 10px 28px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        .controls-hint {
+            margin-top: 14px;
+            max-width: 720px;
+            font-size: 12px;
+            color: #b5a89c;
+            line-height: 1.75;
+        }
+
+        .controls-hint b { color: #f5ebdd; }
+
+        .mp-box {
+            margin-top: 14px;
+            background: rgba(12, 10, 15, 0.88);
+            border: 1px solid rgba(190, 165, 138, 0.28);
+            border-radius: 12px;
+            padding: 14px 18px;
+            width: 100%;
+            max-width: 580px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .mp-title {
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: #d4b895;
+            font-weight: 600;
+        }
+
+        .mp-row {
+            display: flex;
+            gap: 8px;
+            justify-content: center;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .mp-input {
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(190, 165, 138, 0.35);
+            color: #fff6ed;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            width: 150px;
+            text-align: center;
+            outline: none;
+        }
+
+        .mp-input:focus { border-color: #ffd166; }
+
+        .mp-btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(200, 180, 160, 0.35);
+            color: #f3e8da;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            padding: 8px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.15s ease, transform 0.12s ease;
+        }
+
+        .mp-btn:hover { background: rgba(255, 255, 255, 0.15); transform: translateY(-1px); }
+        .mp-btn.primary {
+            background: linear-gradient(180deg, #ab1d1d 0%, #5e0a0a 100%);
+            border-color: #de4646;
+            color: #fff6ed;
+        }
+
+        .mp-status { font-size: 13px; color: #cfc3b6; min-height: 18px; }
+        .mp-code-badge {
+            display: inline-block;
+            background: rgba(255, 209, 102, 0.14);
+            border: 1px solid rgba(255, 209, 102, 0.55);
+            color: #ffe2a3;
+            padding: 4px 12px;
+            border-radius: 6px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            cursor: pointer;
+        }
+
+        #noiseArrow {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            border-left: 16px solid transparent;
+            border-right: 16px solid transparent;
+            border-bottom: 34px solid #ff2e2e;
+            filter: drop-shadow(0 0 12px rgba(255, 30, 30, 0.95));
+            pointer-events: none;
+            z-index: 16;
+            display: none;
+            transform-origin: center center;
+        }
+
+        #freezeBanner {
+            position: fixed;
+            top: 120px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(120, 14, 14, 0.92);
+            border: 1px solid #ff6b6b;
+            color: #fff2f2;
+            padding: 10px 22px;
+            border-radius: 999px;
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            z-index: 17;
+            display: none;
+            pointer-events: none;
+        }
+
+        #pauseScreen, #dayScreen, #endScreen { display: none; }
+        #pauseScreen, #dayScreen, #endScreen { justify-content: center; }
+        #dayScreen { background: #000; z-index: 35; }
+
+        .day-big {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: clamp(50px, 9vw, 88px);
+            letter-spacing: 8px;
+            color: #ece3d7;
+        }
+
+        .day-note {
+            margin-top: 12px;
+            color: #b53333;
+            font-size: 15px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            max-width: 560px;
+        }
+
+        .end-title {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: clamp(46px, 8vw, 82px);
+            letter-spacing: 5px;
+            margin-bottom: 12px;
+        }
+
+        .end-win { color: #8ad68b; text-shadow: 0 0 28px rgba(80, 190, 90, 0.55); }
+        .end-lose { color: #d92626; text-shadow: 0 0 28px rgba(217, 38, 38, 0.65); }
+
+        .end-desc {
+            color: #c2b6a8;
+            font-size: 15px;
+            max-width: 480px;
+            line-height: 1.6;
+            margin-bottom: 28px;
+        }
+
+        @media (max-width: 720px) {
+            .objectives { display: none; }
+            .held-card { min-width: 140px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="vignette"></div>
+    <div id="dangerFlash"></div>
+    <div id="hideMask"></div>
+    <div id="noiseArrow"></div>
+    <div id="freezeBanner"></div>
+
+    <!-- HUD -->
+    <div id="hud">
+        <div class="hud-row">
+            <div class="card">
+                <div id="dayText" class="day-title">День 1 / 5</div>
+                <div id="roomText" class="day-sub">2 этаж • Спальня</div>
+            </div>
+
+            <div class="status-badges">
+                <div class="badge active" id="diffBadge">Нормальный</div>
+                <div class="badge" id="roleBadge" style="display:none;">Роль</div>
+                <div class="badge" id="hpBadge">❤️ 100%</div>
+                <div class="badge" id="batBadge">🔋 100%</div>
+                <div class="badge" id="noiseBadge" title="Уровень шума">
+                    <span id="noiseText">Тихо</span>
+                    <div class="noise-bar-wrap"><div id="noiseBarFill"></div></div>
+                </div>
+                <div class="badge active" id="flashBadge">🔦 F</div>
+                <div class="badge" id="crouchBadge">🧍 Стоя</div>
+            </div>
+        </div>
+
+        <div class="hud-bottom">
+            <div class="card objectives">
+                <div class="obj-title">Этапы побега</div>
+                <div id="obj-cellar" class="obj-item"><span class="obj-dot"></span>0. Подвал: Монтировка + Ключ + Маслёнка</div>
+                <div id="obj-boards" class="obj-item"><span class="obj-dot"></span>1. Снять доски (Молоток)</div>
+                <div id="obj-chains" class="obj-item"><span class="obj-dot"></span>2. Срезать цепи (Кусачки)</div>
+                <div id="obj-padlock" class="obj-item"><span class="obj-dot"></span>3. Навесной замок (Ключ)</div>
+                <div id="obj-power" class="obj-item"><span class="obj-dot"></span>4. Генератор: Отвёртка + Канистра + Предохранитель</div>
+                <div id="obj-master" class="obj-item"><span class="obj-dot"></span>5. Главный ключ от выхода</div>
+            </div>
+
+            <div class="card held-card">
+                <div class="held-icon" id="heldIcon">∅</div>
+                <div class="held-meta">
+                    <span class="held-label">Space — бросить • G — положить</span>
+                    <span class="held-name" id="heldName">Пусто</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="prompt"></div>
+    <div id="toast"></div>
+
+    <!-- Просмотр записок -->
+    <div id="noteModal">
+        <div class="note-paper">
+            <h3 id="noteTitle">Записка</h3>
+            <p id="noteBody"></p>
+            <button type="button" id="noteCloseBtn" class="note-close">Закрыть [E / ESC]</button>
+        </div>
+    </div>
+
+    <!-- Стартовый экран -->
+    <div id="startScreen" class="overlay">
+        <h1 class="title">GRANNY 3D</h1>
+        <div class="subtitle">Полное издание • Подвал, этажи, двор, сарай, теплица и P2P мультиплеер</div>
+        <div class="diff-row" id="diffRow">
+            <button type="button" class="diff-btn" data-diff="practice">Практика</button>
+            <button type="button" class="diff-btn" data-diff="easy">Лёгкий</button>
+            <button type="button" class="diff-btn active" data-diff="normal">Нормальный</button>
+            <button type="button" class="diff-btn" data-diff="hard">Сложный</button>
+            <button type="button" class="diff-btn" data-diff="extreme">Эксперт</button>
+            <button type="button" class="diff-btn" data-diff="nightmare">Кошмар</button>
+        </div>
+        <div id="diffDesc" class="diff-desc">Сбалансированный режим: стандартный слух и скорость Бабушки, 5 дней.</div>
+        <button id="startBtn" class="btn">Начать игру</button>
+
+        <!-- Лобби мультиплеера (P2P без VPN) -->
+        <div class="mp-box" id="mpBox">
+            <div class="mp-title">Мультиплеер 1 vs 1 (P2P • Без VPN)</div>
+            <div class="mp-row" id="mpJoinControls">
+                <button type="button" class="mp-btn" id="mpCreateBtn">Создать лобби</button>
+                <input type="text" class="mp-input" id="mpCodeInput" maxlength="6" placeholder="КОД">
+                <button type="button" class="mp-btn" id="mpJoinBtn">Войти</button>
+            </div>
+            <div id="mpLobbyInfo" style="display:none;">
+                <div class="mp-row" style="margin-bottom:8px;">
+                    <span>Код: <span class="mp-code-badge" id="mpCodeDisplay" title="Нажмите, чтобы скопировать">------</span></span>
+                    <span class="badge active" id="mpPlayersCount">1 / 2</span>
+                </div>
+                <div class="mp-row" id="mpRoleRow" style="margin-bottom:8px; display:none;">
+                    <button type="button" class="diff-btn active" data-mprole="random">Случайная роль</button>
+                    <button type="button" class="diff-btn" data-mprole="survivor">Хост: Выживший</button>
+                    <button type="button" class="diff-btn" data-mprole="granny">Хост: Гренни</button>
+                </div>
+                <div class="diff-row" id="mpDiffRow" style="margin-bottom:8px; display:none;">
+                    <button type="button" class="diff-btn" data-mpdiff="easy">Лёгкий</button>
+                    <button type="button" class="diff-btn active" data-mpdiff="normal">Нормальный</button>
+                    <button type="button" class="diff-btn" data-mpdiff="hard">Сложный</button>
+                    <button type="button" class="diff-btn" data-mpdiff="extreme">Эксперт</button>
+                    <button type="button" class="diff-btn" data-mpdiff="nightmare">Кошмар</button>
+                </div>
+                <div class="mp-row">
+                    <button type="button" class="mp-btn primary" id="mpStartBtn" style="display:none;">Начать раунд</button>
+                    <button type="button" class="mp-btn" id="mpLeaveBtn">Выйти</button>
+                </div>
+            </div>
+            <div class="mp-status" id="mpStatus">Одиночный режим или создайте комнату для игры вдвоём.</div>
+        </div>
+
+        <div class="controls-hint">
+            <b>WASD</b> — ходьба &nbsp;|&nbsp; <b>Shift</b> — бег &nbsp;|&nbsp; <b>C</b> — присесть<br>
+            <b>E</b> — действие / записки / укрытие &nbsp;|&nbsp; <b>Space</b> — бросить и отвлечь &nbsp;|&nbsp; <b>G</b> — положить<br>
+            <b>ЛКМ</b> (за Гренни) — удар битой &nbsp;|&nbsp; <b>F</b> — фонарик &nbsp;|&nbsp; <b>Мышь</b> — обзор &nbsp;|&nbsp; <b>ESC</b> — пауза
+        </div>
+    </div>
+
+    <!-- Пауза -->
+    <div id="pauseScreen" class="overlay">
+        <h2 class="title" style="font-size: 56px; letter-spacing: 6px; margin-bottom: 18px;">ПАУЗА</h2>
+        <button id="resumeBtn" class="btn">Продолжить</button>
+        <button id="pauseRestartBtn" class="btn-secondary">Начать заново</button>
+        <div class="controls-hint" style="margin-top: 18px;">
+            Нажмите <b>Продолжить</b>, чтобы вернуть управление мышью.
+        </div>
+    </div>
+
+    <!-- Переход дня -->
+    <div id="dayScreen" class="overlay">
+        <div id="dayScreenTitle" class="day-big">ДЕНЬ 1</div>
+        <div id="dayScreenSub" class="day-note">Обыщите подвал, этажи, сарай и теплицу...</div>
+    </div>
+
+    <!-- Финал -->
+    <div id="endScreen" class="overlay">
+        <h2 id="endTitle" class="end-title end-win">Вы сбежали!</h2>
+        <p id="endDesc" class="end-desc"></p>
+        <button id="replayBtn" class="btn">Играть снова</button>
+    </div>
+
+<script>
+(() => {
+    // =========================================================================
+    // 1. ПРОЦЕДУРНЫЙ ЗВУКОВОЙ ДВИЖОК (Web Audio API)
+    // =========================================================================
+    class SoundEngine {
+        constructor() {
+            this.ctx = null;
+            this.master = null;
+            this.droneStarted = false;
+            this.indoorGain = null;
+            this.outdoorGain = null;
+            this.playerStepTimer = 0;
+            this.grannyStepTimer = 0;
+            this.heartTimer = 0;
+        }
+
+        unlock() {
+            try {
+                if (!this.ctx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (!AC) return;
+                    this.ctx = new AC();
+                    this.master = this.ctx.createGain();
+                    this.master.gain.value = 0.8;
+                    this.master.connect(this.ctx.destination);
+                }
+                if (this.ctx.state === 'suspended') this.ctx.resume();
+                if (!this.droneStarted && this.ctx) this.startAmbience();
+            } catch (_) {}
+        }
+
+        startAmbience() {
+            this.droneStarted = true;
+            const now = this.ctx.currentTime;
+            this.indoorGain = this.ctx.createGain();
+            this.indoorGain.gain.setValueAtTime(0.08, now);
+            const lp = this.ctx.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.value = 120;
+            const o1 = this.ctx.createOscillator();
+            const o2 = this.ctx.createOscillator();
+            o1.type = 'sawtooth'; o1.frequency.value = 41;
+            o2.type = 'triangle'; o2.frequency.value = 61.7;
+            o1.connect(lp); o2.connect(lp);
+            lp.connect(this.indoorGain);
+            this.indoorGain.connect(this.master);
+            o1.start(); o2.start();
+
+            this.outdoorGain = this.ctx.createGain();
+            this.outdoorGain.gain.setValueAtTime(0.0, now);
+            const bufLen = this.ctx.sampleRate * 2;
+            const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = buf; noise.loop = true;
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'bandpass'; bp.frequency.value = 320; bp.Q.value = 2.2;
+            noise.connect(bp); bp.connect(this.outdoorGain);
+            this.outdoorGain.connect(this.master);
+            noise.start();
+        }
+
+        setOutdoor(isOut) {
+            if (!this.ctx || !this.indoorGain || !this.outdoorGain) return;
+            const t = this.ctx.currentTime;
+            this.indoorGain.gain.setTargetAtTime(isOut ? 0.025 : 0.085, t, 0.35);
+            this.outdoorGain.gain.setTargetAtTime(isOut ? 0.095 : 0.008, t, 0.35);
+        }
+
+        playFootstep(vol = 0.16, surface = 'wood') {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            if (surface === 'grass') {
+                const len = Math.floor(this.ctx.sampleRate * 0.09);
+                const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+                const d = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+                const src = this.ctx.createBufferSource();
+                src.buffer = buf;
+                const bp = this.ctx.createBiquadFilter();
+                bp.type = 'bandpass'; bp.frequency.value = 650;
+                const g = this.ctx.createGain();
+                g.gain.setValueAtTime(vol * 0.9, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+                src.connect(bp); bp.connect(g); g.connect(this.master);
+                src.start(now);
+            } else {
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'triangle';
+                const p = 0.9 + Math.random() * 0.22;
+                osc.frequency.setValueAtTime((surface === 'stone' ? 150 : 115) * p, now);
+                osc.frequency.exponentialRampToValueAtTime(42 * p, now + 0.09);
+                g.gain.setValueAtTime(0.001, now);
+                g.gain.linearRampToValueAtTime(vol, now + 0.01);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.11);
+            }
+        }
+
+        playDoorCreak(open = true) {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const bp = this.ctx.createBiquadFilter();
+            const g = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(open ? 190 : 125, now);
+            osc.frequency.linearRampToValueAtTime(open ? 90 : 215, now + 0.36);
+            bp.type = 'bandpass'; bp.frequency.value = 340; bp.Q.value = 5.5;
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.linearRampToValueAtTime(0.22, now + 0.05);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+            osc.connect(bp); bp.connect(g); g.connect(this.master);
+            osc.start(now); osc.stop(now + 0.4);
+        }
+
+        playDrawerSlide() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const len = Math.floor(this.ctx.sampleRate * 0.22);
+            const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+            const d = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
+            const src = this.ctx.createBufferSource();
+            src.buffer = buf;
+            const lp = this.ctx.createBiquadFilter();
+            lp.type = 'lowpass'; lp.frequency.value = 480;
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.18, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            src.connect(lp); lp.connect(g); g.connect(this.master);
+            src.start(now);
+        }
+
+        playKeyJingle() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            [1100, 1480, 1760].forEach((f, i) => {
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(f, now + i * 0.045);
+                g.gain.setValueAtTime(0.12, now + i * 0.045);
+                g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.16);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now + i * 0.045); osc.stop(now + i * 0.045 + 0.18);
+            });
+        }
+
+        playSafeClunk() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(140, now);
+            osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+            g.gain.setValueAtTime(0.28, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.connect(g); g.connect(this.master);
+            osc.start(now); osc.stop(now + 0.24);
+        }
+
+        playVaseShatter() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const len = Math.floor(this.ctx.sampleRate * 0.45);
+            const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+            const d = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+            const src = this.ctx.createBufferSource();
+            src.buffer = buf;
+            const hp = this.ctx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 1100;
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.4, now);
+            g.gain.exponentialRampToValueAtTime(0.005, now + 0.45);
+            src.connect(hp); hp.connect(g); g.connect(this.master);
+            src.start(now);
+        }
+
+        playDrop() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(240, now);
+            osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+            g.gain.setValueAtTime(0.36, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            osc.connect(g); g.connect(this.master);
+            osc.start(now); osc.stop(now + 0.2);
+        }
+
+        playHeartbeat(intensity = 0.6) {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            const thump = (off, f, v) => {
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(f, now + off);
+                osc.frequency.exponentialRampToValueAtTime(28, now + off + 0.14);
+                g.gain.setValueAtTime(0.001, now + off);
+                g.gain.linearRampToValueAtTime(v * intensity, now + off + 0.02);
+                g.gain.exponentialRampToValueAtTime(0.001, now + off + 0.16);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now + off); osc.stop(now + off + 0.18);
+            };
+            thump(0, 68, 0.36);
+            thump(0.16, 54, 0.25);
+        }
+
+        playJumpscare() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            [165, 248, 520, 960].forEach((f, i) => {
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = i % 2 === 0 ? 'sawtooth' : 'square';
+                osc.frequency.setValueAtTime(f, now);
+                osc.frequency.exponentialRampToValueAtTime(f * 0.58, now + 0.95);
+                g.gain.setValueAtTime(0.25, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 1.05);
+            });
+        }
+    }
+
+    const sound = new SoundEngine();
+
+    // =========================================================================
+    // 2. ПРОЦЕДУРНЫЕ ТЕКСТУРЫ (Canvas)
+    // =========================================================================
+    function makeTex(size, drawFn, repeatX = 1, repeatY = 1) {
+        const c = document.createElement('canvas');
+        c.width = size; c.height = size;
+        drawFn(c.getContext('2d'), size);
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+        return tex;
+    }
+
+    const woodFloorTex = makeTex(256, (g, s) => {
+        g.fillStyle = '#382518'; g.fillRect(0, 0, s, s);
+        for (let y = 0; y < s; y += 32) {
+            g.fillStyle = (y / 32) % 2 === 0 ? '#402b1c' : '#312014';
+            g.fillRect(0, y, s, 30);
+            g.fillStyle = '#1b110b'; g.fillRect(0, y + 30, s, 2);
+        }
+    }, 6, 5);
+
+    const tileFloorTex = makeTex(256, (g, s) => {
+        for (let y = 0; y < 4; y++) {
+            for (let x = 0; x < 4; x++) {
+                g.fillStyle = (x + y) % 2 === 0 ? '#4e4b45' : '#2f2d2a';
+                g.fillRect(x * 64, y * 64, 62, 62);
+            }
+        }
+    }, 4, 4);
+
+    const stoneTex = makeTex(256, (g, s) => {
+        g.fillStyle = '#252629'; g.fillRect(0, 0, s, s);
+        for (let y = 0; y < s; y += 64) {
+            for (let x = 0; x < s; x += 64) {
+                g.fillStyle = ((x + y) / 64) % 2 === 0 ? '#313338' : '#292b2f';
+                g.fillRect(x + 2, y + 2, 60, 60);
+            }
+        }
+    }, 6, 5);
+
+    const wallpaperTex = makeTex(256, (g, s) => {
+        g.fillStyle = '#3e372f'; g.fillRect(0, 0, s, s);
+        for (let x = 0; x < s; x += 32) {
+            g.fillStyle = 'rgba(255,245,220,0.035)'; g.fillRect(x, 0, 10, s);
+        }
+    }, 1, 1);
+
+    const brickTex = makeTex(256, (g, s) => {
+        g.fillStyle = '#2b2421'; g.fillRect(0, 0, s, s);
+        for (let row = 0; row < 8; row++) {
+            const off = (row % 2) * 32;
+            for (let col = -1; col < 5; col++) {
+                g.fillStyle = Math.random() > 0.4 ? '#4b2d26' : '#3d241f';
+                g.fillRect(col * 64 + off + 2, row * 32 + 2, 60, 28);
+            }
+        }
+    }, 2, 1);
+
+    const grassTex = makeTex(256, (g, s) => {
+        g.fillStyle = '#1b2618'; g.fillRect(0, 0, s, s);
+        for (let i = 0; i < 220; i++) {
+            g.fillStyle = Math.random() > 0.5 ? '#24331f' : '#141d12';
+            g.fillRect(Math.random() * s, Math.random() * s, 4, 8 + Math.random() * 10);
+        }
+    }, 14, 14);
+
+    const rustMetalTex = makeTex(128, (g, s) => {
+        g.fillStyle = '#33363a'; g.fillRect(0, 0, s, s);
+        for (let i = 0; i < 40; i++) {
+            g.fillStyle = 'rgba(110, 52, 24, 0.25)';
+            g.beginPath(); g.arc(Math.random() * s, Math.random() * s, 4 + Math.random() * 14, 0, Math.PI * 2); g.fill();
+        }
+    });
+
+    const woodDarkMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.85 });
+    const woodDoorMat = new THREE.MeshStandardMaterial({ color: 0x52311d, roughness: 0.82 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x241710, roughness: 0.9 });
+    const ironMat = new THREE.MeshStandardMaterial({ map: rustMetalTex, roughness: 0.55, metalness: 0.72 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.32, metalness: 0.88 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallpaperTex, roughness: 0.95 });
+    const brickMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.92 });
+    const ceilMat = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 1.0 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x7cb89e, transparent: true, opacity: 0.24, roughness: 0.15 });
+
+    // =========================================================================
+    // 3. THREE.JS СЦЕНА И СВЕТ
+    // =========================================================================
+    const BASEMENT_Y = -3.4;
+    const FLOOR2_Y = 3.5;
+    const WALL_H = 3.2;
+    const MAP_BOUNDS = { minX: -17.2, maxX: 17.2, minZ: -33.2, maxZ: 10.6 };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05060b);
+    scene.fog = new THREE.FogExp2(0x07080e, 0.055);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 110);
+    camera.rotation.order = 'YXZ';
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const ambient = new THREE.AmbientLight(0x454958, 0.52);
+    scene.add(ambient);
+
+    const moonLight = new THREE.DirectionalLight(0x88a4d4, 0.45);
+    moonLight.position.set(-16, 28, -26);
+    scene.add(moonLight);
+
+    const flashlight = new THREE.SpotLight(0xfff1d6, 2.8, 24, Math.PI / 5.0, 0.52, 1.3);
+    flashlight.castShadow = true;
+    flashlight.shadow.mapSize.set(512, 512);
+    const flashTarget = new THREE.Object3D();
+    flashlight.target = flashTarget;
+    camera.add(flashlight);
+    flashlight.position.set(0.18, -0.14, 0);
+    flashTarget.position.set(0, -0.04, -5);
+    camera.add(flashTarget);
+
+    const heldGroup = new THREE.Group();
+    heldGroup.position.set(0.34, -0.28, -0.52);
+    camera.add(heldGroup);
+    scene.add(camera);
+
+    // =========================================================================
+    // 4. ГЕОМЕТРИЯ: ПОДВАЛ, 1 ЭТАЖ, 2 ЭТАЖ, ДВОР, САРАЙ И ТЕПЛИЦА
+    // =========================================================================
+    const colliders = [];
+    const interactables = [];
+    const doors = [];
+    const drawers = [];
+    const hidingSpots = [];
+    const vases = [];
+    const itemMeshes = [];
+    const thrownItems = [];
+    const bulbs = [];
+
+    function addBox(x, y, z, w, h, d, mat, collide = true) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+        const col = {
+            minX: x - w / 2, maxX: x + w / 2,
+            minZ: z - d / 2, maxZ: z + d / 2,
+            minY: y - h / 2, maxY: y + h / 2,
+            active: true
+        };
+        if (collide) colliders.push(col);
+        return { mesh, col };
+    }
+
+    function addWall(x, z, w, d, baseY = 0, h = WALL_H, mat = wallMat) {
+        const created = addBox(x, baseY + h / 2, z, w, h, d, mat, true);
+        const bb = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.14, d + 0.04), trimMat);
+        bb.position.set(x, baseY + 0.07, z);
+        scene.add(bb);
+        return created.mesh;
+    }
+
+    function addBulb(x, y, z, color = 0xffbd70, intensity = 0.56) {
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6), ironMat);
+        cord.position.set(x, y + 0.28, z);
+        scene.add(cord);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), new THREE.MeshBasicMaterial({ color }));
+        bulb.position.set(x, y, z);
+        scene.add(bulb);
+        const light = new THREE.PointLight(color, intensity, 10.5, 1.65);
+        light.position.set(x, y - 0.12, z);
+        light.castShadow = false;
+        scene.add(light);
+        bulbs.push({ light, base: intensity, phase: Math.random() * Math.PI * 2 });
+    }
+
+    // Пол 1 этажа с вырезом под люк в подвал
+    const floor1Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.92 });
+    addBox(-10.85, -0.06, 0, 2.9, 0.12, 20.6, floor1Mat, false);
+    addBox(3.7, -0.06, 0, 21.6, 0.12, 20.6, floor1Mat, false);
+    addBox(-8.5, -0.06, -3.5, 1.8, 0.12, 13.3, floor1Mat, false);
+    addBox(-8.5, -0.06, 9.05, 1.8, 0.12, 2.2, floor1Mat, false);
+
+    addBox(-9.45, BASEMENT_Y / 2, 5.55, 0.16, Math.abs(BASEMENT_Y), 4.9, brickMat, false);
+    addBox(-7.55, BASEMENT_Y / 2, 5.55, 0.16, Math.abs(BASEMENT_Y), 4.9, brickMat, false);
+    addBox(-8.5, BASEMENT_Y / 2, 3.12, 2.06, Math.abs(BASEMENT_Y), 0.16, brickMat, false);
+    addBox(-8.5, BASEMENT_Y / 2, 7.98, 2.06, Math.abs(BASEMENT_Y), 0.16, brickMat, false);
+
+    const kTile = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 11.2), new THREE.MeshStandardMaterial({ map: tileFloorTex, roughness: 0.65 }));
+    kTile.rotation.x = -Math.PI / 2;
+    kTile.position.set(8, 0.014, -4.5);
+    scene.add(kTile);
+
+    // Подвал
+    const bFloor = new THREE.Mesh(new THREE.PlaneGeometry(20.6, 16.6), new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.95 }));
+    bFloor.rotation.x = -Math.PI / 2;
+    bFloor.position.set(0, BASEMENT_Y, 0);
+    bFloor.receiveShadow = true;
+    scene.add(bFloor);
+
+    addWall(0, -8.1, 20.8, 0.45, BASEMENT_Y, 3.4, brickMat);
+    addWall(0, 8.1, 20.8, 0.45, BASEMENT_Y, 3.4, brickMat);
+    addWall(-10.1, 0, 0.45, 16.6, BASEMENT_Y, 3.4, brickMat);
+    addWall(10.1, 0, 0.45, 16.6, BASEMENT_Y, 3.4, brickMat);
+    addWall(0, 0, 0.35, 9.5, BASEMENT_Y, 3.4, brickMat);
+
+    // Пол 2 этажа
+    const floor2Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.92 });
+    addBox(-6.9, FLOOR2_Y - 0.16, 0, 10.8, 0.34, 20.6, floor2Mat, false);
+    addBox(6.9, FLOOR2_Y - 0.16, 0, 10.8, 0.34, 20.6, floor2Mat, false);
+    addBox(0, FLOOR2_Y - 0.16, 4.3, 3.4, 0.34, 12.0, floor2Mat, false);
+    addBox(0, FLOOR2_Y - 0.16, -7.8, 3.4, 0.34, 4.9, floor2Mat, false);
+
+    const ceil2 = new THREE.Mesh(new THREE.PlaneGeometry(24.8, 20.8), ceilMat);
+    ceil2.rotation.x = Math.PI / 2;
+    ceil2.position.y = FLOOR2_Y + WALL_H;
+    scene.add(ceil2);
+
+    // Внешние стены дома
+    addWall(-7.1, -10, 10.2, 0.45, 0, WALL_H, brickMat);
+    addWall(6.1, -10, 12.2, 0.45, 0, WALL_H, brickMat);
+    addWall(0, -10, 24.8, 0.45, FLOOR2_Y, WALL_H, brickMat);
+    addWall(0, 10, 24.8, 0.45, 0, WALL_H, brickMat);
+    addWall(0, 10, 24.8, 0.45, FLOOR2_Y, WALL_H, brickMat);
+    addWall(-12, 0, 0.45, 20.6, 0, WALL_H, brickMat);
+    addWall(12, 0, 0.45, 20.6, 0, WALL_H, brickMat);
+    addWall(-12, 0, 0.45, 20.6, FLOOR2_Y, WALL_H, brickMat);
+    addWall(12, 0, 0.45, 20.6, FLOOR2_Y, WALL_H, brickMat);
+
+    // Перегородки 1 этажа
+    addWall(-3, -7.0, 0.32, 6.0, 0);
+    addWall(-3, 4.0, 0.32, 12.0, 0);
+    addWall(4, -7.95, 0.32, 4.1, 0);
+    addWall(4, -1.7, 0.32, 5.4, 0);
+    addWall(8, 1, 8.2, 0.32, 0);
+    addWall(4, 2.85, 0.32, 3.7, 0);
+    addWall(4, 8.1, 0.32, 3.8, 0);
+
+    // Перегородки 2 этажа
+    addWall(-3, -6.75, 0.32, 6.5, FLOOR2_Y);
+    addWall(-3, 4.0, 0.32, 12.0, FLOOR2_Y);
+    addWall(3, -7.55, 0.32, 4.9, FLOOR2_Y);
+    addWall(3, -0.8, 0.32, 5.6, FLOOR2_Y);
+    addWall(7.5, 2, 9.2, 0.32, FLOOR2_Y);
+    addWall(3, 4.45, 0.32, 4.9, FLOOR2_Y);
+    addWall(3, 9.2, 0.32, 1.6, FLOOR2_Y);
+
+    // Центральная лестница
+    const STAIR_STEPS = 14;
+    for (let i = 0; i < STAIR_STEPS; i++) {
+        const t = i / (STAIR_STEPS - 1);
+        const sy = (FLOOR2_Y / STAIR_STEPS) * (i + 0.5);
+        const sz = -1.85 - t * 3.35;
+        addBox(0, sy, sz, 2.95, FLOOR2_Y / STAIR_STEPS, 0.36, woodDarkMat, false);
+    }
+    addBox(-1.55, FLOOR2_Y / 2 + 0.45, -3.5, 0.08, 0.9, 3.6, woodDarkMat, false);
+    addBox(1.55, FLOOR2_Y / 2 + 0.45, -3.5, 0.08, 0.9, 3.6, woodDarkMat, false);
+
+    // Лестница в подвал
+    const CELLAR_STEPS = 12;
+    for (let i = 0; i < CELLAR_STEPS; i++) {
+        const t = i / (CELLAR_STEPS - 1);
+        const sy = BASEMENT_Y + (Math.abs(BASEMENT_Y) / CELLAR_STEPS) * (i + 0.5);
+        const sz = 7.2 - t * 3.6;
+        addBox(-8.5, sy, sz, 1.75, Math.abs(BASEMENT_Y) / CELLAR_STEPS, 0.36, woodDarkMat, false);
+    }
+
+    // Люк в подвал
+    const cellarHatch = {
+        x: -8.5, y: 0.04, z: 5.55,
+        plankDone: false, padlockDone: false, lubed: false, open: false,
+        pivot: null, mesh: null, plankMesh: null, lockMesh: null, col: null
+    };
+    const hatchPivot = new THREE.Group();
+    hatchPivot.position.set(cellarHatch.x, cellarHatch.y, cellarHatch.z - 0.95);
+    const hatchMesh = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.14, 1.9), ironMat);
+    hatchMesh.position.set(0, 0, 0.95);
+    hatchMesh.castShadow = true; hatchMesh.receiveShadow = true;
+    hatchPivot.add(hatchMesh);
+
+    const plankMesh = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.08, 0.24), woodDarkMat);
+    plankMesh.position.set(0, 0.11, 0.95);
+    hatchPivot.add(plankMesh);
+
+    const lockMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.24), new THREE.MeshStandardMaterial({ color: 0xffb347, metalness: 0.8 }));
+    lockMesh.position.set(0.62, 0.13, 1.45);
+    hatchPivot.add(lockMesh);
+    scene.add(hatchPivot);
+
+    cellarHatch.pivot = hatchPivot;
+    cellarHatch.mesh = hatchMesh;
+    cellarHatch.plankMesh = plankMesh;
+    cellarHatch.lockMesh = lockMesh;
+    cellarHatch.col = {
+        minX: cellarHatch.x - 1.0, maxX: cellarHatch.x + 1.0,
+        minZ: cellarHatch.z - 1.1, maxZ: cellarHatch.z + 1.1,
+        minY: -0.2, maxY: 0.3, active: true
+    };
+    colliders.push(cellarHatch.col);
+    hatchMesh.userData = { interactable: { type: 'cellarHatch' } };
+    interactables.push(hatchMesh);
+
+    function getGroundY(x, z, currentY) {
+        if (Math.abs(x) < 1.55 && z <= -1.55 && z >= -5.45) {
+            const t = Math.max(0, Math.min(1, (-1.65 - z) / 3.65));
+            const stairY = t * FLOOR2_Y;
+            if (Math.abs(currentY - stairY) <= 1.2) return stairY;
+        }
+        if (Math.abs(x + 8.5) < 1.0 && z <= 7.8 && z >= 3.2) {
+            if (cellarHatch.open || currentY < BASEMENT_Y * 0.45) {
+                const t = Math.max(0, Math.min(1, (7.2 - z) / 3.6));
+                const rampY = BASEMENT_Y + t * Math.abs(BASEMENT_Y);
+                if (Math.abs(currentY - rampY) <= 1.25) return rampY;
+            }
+            return 0;
+        }
+        if (currentY < -1.6) return BASEMENT_Y;
+        if (currentY > FLOOR2_Y * 0.52) return FLOOR2_Y;
+        return 0;
+    }
+
+    // Двор, сарай, теплица, колодец и деревья
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(38, 28), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1.0 }));
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.set(0, -0.02, -21.5);
+    grass.receiveShadow = true;
+    scene.add(grass);
+
+    addBox(0, 1.5, -33.6, 35.6, 3.0, 0.55, woodDarkMat, true);
+    addBox(-17.6, 1.5, -11.5, 0.55, 3.0, 44.6, woodDarkMat, true);
+    addBox(17.6, 1.5, -11.5, 0.55, 3.0, 44.6, woodDarkMat, true);
+    addBox(0, 1.5, 10.9, 35.6, 3.0, 0.55, woodDarkMat, true);
+
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0x525252, roughness: 0.95 });
+    for (let i = 0; i < 8; i++) {
+        const stone = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.1), pathMat);
+        stone.position.set(Math.sin(i) * 0.4, 0.02, -11.5 - i * 2.1);
+        scene.add(stone);
+    }
+
+    // Сарай
+    addBox(9.5, 1.5, -25.1, 5.4, 3.0, 0.35, woodDarkMat, true);
+    addBox(6.9, 1.5, -22.5, 0.35, 3.0, 5.5, woodDarkMat, true);
+    addBox(12.1, 1.5, -22.5, 0.35, 3.0, 5.5, woodDarkMat, true);
+    addBox(7.8, 1.5, -19.9, 1.8, 3.0, 0.35, woodDarkMat, true);
+    addBox(11.3, 1.5, -19.9, 1.4, 3.0, 0.35, woodDarkMat, true);
+    addBox(9.5, 3.05, -22.5, 5.8, 0.25, 5.9, ironMat, false);
+
+    // Теплица
+    addBox(-9.8, 1.4, -26.3, 5.8, 2.8, 0.25, glassMat, true);
+    addBox(-7.0, 1.4, -23.5, 0.25, 2.8, 5.8, glassMat, true);
+    addBox(-12.6, 1.4, -23.5, 0.25, 2.8, 5.8, glassMat, true);
+    addBox(-11.1, 1.4, -20.7, 3.0, 2.8, 0.25, glassMat, true);
+    addBox(-7.6, 1.4, -20.7, 1.2, 2.8, 0.25, glassMat, true);
+    addBox(-9.8, 2.85, -23.5, 6.0, 0.16, 6.0, glassMat, false);
+
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.0, 1.0, 10), brickMat);
+    well.position.set(0.0, 0.5, -22.0);
+    scene.add(well);
+    colliders.push({ minX: -1.0, maxX: 1.0, minZ: -23.0, maxZ: -21.0, minY: 0, maxY: 2, active: true });
+
+    function addTree(x, z) {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 4.4, 7), woodDarkMat);
+        trunk.position.set(x, 2.2, z);
+        scene.add(trunk);
+        colliders.push({ minX: x - 0.38, maxX: x + 0.38, minZ: z - 0.38, maxZ: z + 0.38, minY: 0, maxY: 4, active: true });
+    }
+    addTree(-14.5, -15.5);
+    addTree(-3.5, -30.2);
+    addTree(14.8, -14.8);
+    addTree(14.5, -29.8);
+
+    addBulb(0, 2.65, 2.0);
+    addBulb(-7.5, 2.65, 2.0);
+    addBulb(8.0, 2.65, -4.5);
+    addBulb(8.0, 2.65, 5.5);
+    addBulb(-7.5, FLOOR2_Y + 2.6, 0.0);
+    addBulb(7.5, FLOOR2_Y + 2.6, -4.0);
+    addBulb(7.5, FLOOR2_Y + 2.6, 6.0);
+    addBulb(-5.0, BASEMENT_Y + 2.7, -3.5, 0xff9a52, 0.45);
+    addBulb(5.0, BASEMENT_Y + 2.7, 3.5, 0xff9a52, 0.45);
+    addBulb(0, 2.6, -10.8, 0xa8c8ff, 0.65);
+
+    // =========================================================================
+    // 5. ДВЕРИ, ШКАФЫ, СЕЙФ, ГЕНЕРАТОР И УКРЫТИЯ
+    // =========================================================================
+    function addDoor(id, x, y, z, width, height, axis, hingeSide = -1, opts = {}) {
+        const isX = axis === 'x';
+        const sign = hingeSide >= 0 ? 1 : -1;
+        const leafThick = 0.12;
+        const jambDepth = isX ? 0.44 : 0.32;
+        const jambThick = 0.08;
+        const lockedBy = opts.lockedBy || null;
+        const label = opts.label || 'Дверь';
+        const swingDir = opts.swingDir || 1;
+        const leafBottomY = 0.025;
+        const leafHeight = Math.max(0.5, height - leafBottomY - 0.03);
+
+        const frameGrp = new THREE.Group();
+        frameGrp.position.set(x, y, z);
+
+        const sideGeo = isX ? new THREE.BoxGeometry(jambThick, height, jambDepth) : new THREE.BoxGeometry(jambDepth, height, jambThick);
+        const topGeo = isX ? new THREE.BoxGeometry(width + jambThick * 2, jambThick, jambDepth) : new THREE.BoxGeometry(jambDepth, jambThick, width + jambThick * 2);
+
+        const jambA = new THREE.Mesh(sideGeo, trimMat);
+        const jambB = new THREE.Mesh(sideGeo, trimMat);
+        const header = new THREE.Mesh(topGeo, trimMat);
+        const halfSpan = width / 2 + jambThick / 2;
+        if (isX) {
+            jambA.position.set(-halfSpan, height / 2, 0); jambB.position.set(halfSpan, height / 2, 0); header.position.set(0, height + jambThick / 2, 0);
+        } else {
+            jambA.position.set(0, height / 2, -halfSpan); jambB.position.set(0, height / 2, halfSpan); header.position.set(0, height + jambThick / 2, 0);
+        }
+        jambA.castShadow = jambB.castShadow = header.castShadow = true;
+        frameGrp.add(jambA, jambB, header);
+        scene.add(frameGrp);
+
+        const pivot = new THREE.Group();
+        pivot.position.set(isX ? x + sign * (width / 2) : x, y + leafBottomY, isX ? z : z + sign * (width / 2));
+
+        const leafGeo = isX ? new THREE.BoxGeometry(width, leafHeight, leafThick) : new THREE.BoxGeometry(leafThick, leafHeight, width);
+        const leafMat = lockedBy ? new THREE.MeshStandardMaterial({ color: 0x54231e, roughness: 0.76 }) : woodDoorMat;
+        const mesh = new THREE.Mesh(leafGeo, leafMat);
+        if (isX) mesh.position.set(-sign * (width / 2), leafHeight / 2, 0);
+        else mesh.position.set(0, leafHeight / 2, -sign * (width / 2));
+        mesh.castShadow = true; mesh.receiveShadow = true;
+
+        const knobMat = new THREE.MeshStandardMaterial({ color: lockedBy ? 0xe03e3e : 0xc9a653, metalness: 0.78, roughness: 0.28 });
+        const knobOffset = sign * (width / 2 - 0.18);
+        const handleLocalY = height * 0.44 - (leafBottomY + leafHeight / 2);
+        const knobF = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), knobMat);
+        const knobB = knobF.clone();
+        if (isX) { knobF.position.set(knobOffset, handleLocalY, leafThick / 2 + 0.04); knobB.position.set(knobOffset, handleLocalY, -(leafThick / 2 + 0.04)); }
+        else { knobF.position.set(leafThick / 2 + 0.04, handleLocalY, knobOffset); knobB.position.set(-(leafThick / 2 + 0.04), handleLocalY, knobOffset); }
+        mesh.add(knobF, knobB);
+
+        pivot.add(mesh);
+        scene.add(pivot);
+
+        const colPad = lockedBy ? 0.28 : 0.22;
+        const col = isX
+            ? { minX: x - width / 2 - 0.06, maxX: x + width / 2 + 0.06, minZ: z - colPad, maxZ: z + colPad, minY: y - 0.1, maxY: y + height + 0.25, active: true }
+            : { minX: x - colPad, maxX: x + colPad, minZ: z - width / 2 - 0.06, maxZ: z + width / 2 + 0.06, minY: y - 0.1, maxY: y + height + 0.25, active: true };
+        colliders.push(col);
+
+        const dObj = {
+            id, type: 'door', pivot, mesh, col, baseRot: 0,
+            openRot: swingDir * sign * (Math.PI / 2.02),
+            open: false, lockedBy, label, pos: new THREE.Vector3(x, y + height * 0.5, z)
+        };
+        doors.push(dObj);
+        mesh.userData = { interactable: dObj };
+        interactables.push(mesh);
+        return dObj;
+    }
+
+    addDoor('living_door', -3, 0, -3.0, 2.0, 2.35, 'z', -1, { label: 'Дверь гостиной', swingDir: 1 });
+    addDoor('kitchen_door', 4, 0, -5.15, 1.5, 2.35, 'z', -1, { label: 'Дверь кухни', swingDir: -1 });
+    addDoor('pantry_locked_door', 4, 0, 5.45, 1.5, 2.35, 'z', -1, { label: 'Дверь кладовой (Заперта)', lockedBy: 'roomKey', swingDir: 1 });
+    addDoor('yard_door', -1.0, 0, -10.0, 2.0, 2.35, 'x', -1, { label: 'Дверь во двор', swingDir: 1 });
+    addDoor('shed_door', 9.65, 0, -19.9, 1.9, 2.35, 'x', -1, { label: 'Дверь сарая', swingDir: 1 });
+    addDoor('greenhouse_door', -8.9, 0, -20.7, 1.4, 2.35, 'x', -1, { label: 'Дверь теплицы', swingDir: -1 });
+    addDoor('bedroom_door', -3, FLOOR2_Y, -2.75, 1.5, 2.35, 'z', -1, { label: 'Дверь спальни', swingDir: 1 });
+    addDoor('study_door', 3, FLOOR2_Y, -4.35, 1.5, 2.35, 'z', -1, { label: 'Дверь кабинета', swingDir: -1 });
+    addDoor('secret_locked_door', 3, FLOOR2_Y, 7.65, 1.5, 2.35, 'z', -1, { label: 'Тайная комната (Заперта)', lockedBy: 'roomKey', swingDir: -1 });
+
+    const exitDoor = {
+        x: 0.2, z: 9.72,
+        boardsDone: false, chainsDone: false, padlockDone: false,
+        panelDone: false, fuelDone: false, fuseDone: false, masterDone: false
+    };
+    const exitMesh = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.55, 0.22), new THREE.MeshStandardMaterial({ color: 0x381914, roughness: 0.8 }));
+    exitMesh.position.set(exitDoor.x, 1.275, exitDoor.z);
+    scene.add(exitMesh);
+    exitDoor.boardMesh = addBox(exitDoor.x, 1.55, exitDoor.z - 0.14, 2.2, 0.24, 0.08, woodDarkMat, false).mesh;
+    exitDoor.chainMesh = addBox(exitDoor.x, 1.28, exitDoor.z - 0.16, 1.8, 0.1, 0.1, ironMat, false).mesh;
+    exitDoor.padlockMesh = addBox(exitDoor.x + 0.65, 1.15, exitDoor.z - 0.17, 0.28, 0.34, 0.12, ironMat, false).mesh;
+    exitDoor.masterMesh = addBox(exitDoor.x - 0.65, 1.15, exitDoor.z - 0.17, 0.24, 0.28, 0.12, new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8 }), false).mesh;
+    exitMesh.userData = { interactable: { type: 'exit', pos: new THREE.Vector3(exitDoor.x, 1.25, exitDoor.z) } };
+    interactables.push(exitMesh);
+
+    const genMesh = addBox(6.8, BASEMENT_Y + 0.6, -5.2, 1.5, 1.2, 1.0, ironMat, true).mesh;
+    genMesh.userData = { interactable: { type: 'generator', pos: new THREE.Vector3(6.8, BASEMENT_Y + 0.7, -5.2) } };
+    interactables.push(genMesh);
+
+    const spawnSpots = [];
+
+    function addDrawerCabinet(x, y, z, rotY, label, spotId, inLockedRoom = false, inCellar = false) {
+        const grp = new THREE.Group();
+        grp.position.set(x, y, z);
+        grp.rotation.y = rotY;
+
+        const cBottom = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.48, 0.65), woodDarkMat); cBottom.position.set(0, 0.24, 0);
+        const cTop = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 0.65), woodDarkMat); cTop.position.set(0, 0.83, 0);
+        const cLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.65), woodDarkMat); cLeft.position.set(-0.52, 0.62, 0);
+        const cRight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.65), woodDarkMat); cRight.position.set(0.52, 0.62, 0);
+        const cBack = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.28, 0.04), woodDarkMat); cBack.position.set(0, 0.62, -0.305);
+        grp.add(cBottom, cTop, cLeft, cRight, cBack);
+
+        const drawer = new THREE.Group();
+        drawer.position.set(0, 0.62, 0.05);
+        const dMat = new THREE.MeshStandardMaterial({ color: 0x563822, roughness: 0.85 });
+        const dBottom = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.03, 0.56), dMat); dBottom.position.set(0, -0.115, 0);
+        const dFront = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.03), dMat); dFront.position.set(0, 0, 0.265);
+        const dBack = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.03), dMat); dBack.position.set(0, 0, -0.265);
+        const dLeft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.26, 0.56), dMat); dLeft.position.set(-0.465, 0, 0);
+        const dRight = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.26, 0.56), dMat); dRight.position.set(0.465, 0, 0);
+        const handle = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.7 })); handle.position.set(0, 0, 0.31);
+        drawer.add(dBottom, dFront, dBack, dLeft, dRight, handle);
+        grp.add(drawer);
+        scene.add(grp);
+
+        const dObj = { type: 'drawer', drawer, open: false, label, itemObj: null };
+        drawers.push(dObj);
+        [dBottom, dFront, dBack, dLeft, dRight, handle].forEach(p => { p.userData = { interactable: dObj }; interactables.push(p); });
+
+        const itemWorld = new THREE.Vector3(0, 0.65, 0.05).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY).add(new THREE.Vector3(x, y, z));
+        spawnSpots.push({ id: spotId, pos: itemWorld, drawerObj: dObj, inSafe: false, inLockedRoom, inCellar });
+    }
+
+    addDrawerCabinet(10.8, 0, -6.5, -Math.PI / 2, 'Ящик кухни', 'kitchen_1', false, false);
+    addDrawerCabinet(10.8, 0, -3.5, -Math.PI / 2, 'Ящик кухни', 'kitchen_2', false, false);
+    addDrawerCabinet(-10.8, 0, -3.5, Math.PI / 2, 'Комод в гостиной', 'living_1', false, false);
+    addDrawerCabinet(-9.5, FLOOR2_Y, -6.5, 0, 'Тумбочка спальни', 'bed_1', false, false);
+    addDrawerCabinet(8.5, FLOOR2_Y, -7.8, 0, 'Стол кабинета', 'study_1', false, false);
+    addDrawerCabinet(10.5, 0, 5.5, -Math.PI / 2, 'Ящик кладовой', 'locked_1', true, false);
+    addDrawerCabinet(9.5, 0, -24.0, 0, 'Ящик сарая', 'shed_1', false, false);
+    addDrawerCabinet(-10.2, 0, -25.0, 0, 'Полка теплицы', 'green_1', false, false);
+    addDrawerCabinet(-5.8, BASEMENT_Y, -6.2, 0, 'Ящик подвала', 'cellar_1', false, true);
+    addDrawerCabinet(6.2, BASEMENT_Y, 5.8, Math.PI, 'Шкафчик подвала', 'cellar_2', false, true);
+
+    spawnSpots.push({ id: 'living_table', pos: new THREE.Vector3(-7.5, 1.05, 1.8), inSafe: false, inLockedRoom: false, inCellar: false });
+    spawnSpots.push({ id: 'well_edge', pos: new THREE.Vector3(0.0, 1.15, -21.1), inSafe: false, inLockedRoom: false, inCellar: false });
+    spawnSpots.push({ id: 'secret_room', pos: new THREE.Vector3(8.5, FLOOR2_Y + 0.95, 6.2), inSafe: false, inLockedRoom: true, inCellar: false });
+    spawnSpots.push({ id: 'cellar_bench', pos: new THREE.Vector3(4.5, BASEMENT_Y + 0.95, -5.2), inSafe: false, inLockedRoom: false, inCellar: true });
+
+    // Сейф
+    const safeGrp = new THREE.Group();
+    safeGrp.position.set(10.8, FLOOR2_Y + 0.65, -2.5);
+    safeGrp.rotation.y = -Math.PI / 2;
+    const tW = 0.07, sW = 1.1, sH = 1.3, sD = 0.9;
+    const sBot = new THREE.Mesh(new THREE.BoxGeometry(sW, tW, sD), ironMat); sBot.position.y = -sH / 2 + tW / 2;
+    const sTop = new THREE.Mesh(new THREE.BoxGeometry(sW, tW, sD), ironMat); sTop.position.y = sH / 2 - tW / 2;
+    const sBack = new THREE.Mesh(new THREE.BoxGeometry(sW, sH, tW), ironMat); sBack.position.z = -sD / 2 + tW / 2;
+    const sLeft = new THREE.Mesh(new THREE.BoxGeometry(tW, sH, sD), ironMat); sLeft.position.x = -sW / 2 + tW / 2;
+    const sRight = new THREE.Mesh(new THREE.BoxGeometry(tW, sH, sD), ironMat); sRight.position.x = sW / 2 - tW / 2;
+    safeGrp.add(sBot, sTop, sBack, sLeft, sRight);
+    const safeLight = new THREE.PointLight(0xffe0b2, 0.75, 2.4); safeLight.position.set(0, 0.12, 0.05); safeGrp.add(safeLight);
+
+    const safeDoorPivot = new THREE.Group();
+    safeDoorPivot.position.set(-0.52, 0, 0.46);
+    const safeDoorMesh = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.24, 0.1), new THREE.MeshStandardMaterial({ color: 0x26292e, metalness: 0.85, roughness: 0.4 }));
+    safeDoorMesh.position.set(0.52, 0, 0);
+    const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8 }));
+    dial.rotation.x = Math.PI / 2; dial.position.set(0.75, 0, 0.07);
+    safeDoorMesh.add(dial);
+    safeDoorPivot.add(safeDoorMesh);
+    safeGrp.add(safeDoorPivot);
+    scene.add(safeGrp);
+
+    const safeObj = { type: 'safe', pivot: safeDoorPivot, open: false, unlocked: false, itemObj: null };
+    safeDoorMesh.userData = { interactable: safeObj };
+    interactables.push(safeDoorMesh);
+    spawnSpots.push({ id: 'safe_inside', pos: new THREE.Vector3(10.75, FLOOR2_Y + 0.55, -2.5), inSafe: true, inLockedRoom: false, inCellar: false });
+
+    addBox(-7.5, 0.45, 1.8, 2.4, 0.9, 1.25, woodDarkMat, true);
+    addBox(-11.2, 0.9, 1.2, 1.1, 1.8, 2.4, brickMat, true);
+    const fireGlow = new THREE.PointLight(0xff6b2b, 1.2, 6.5, 1.6);
+    fireGlow.position.set(-10.2, 0.55, 1.2);
+    scene.add(fireGlow);
+
+    function addBedHide(x, y, z) {
+        const frame = addBox(x, y + 0.55, z, 1.8, 0.24, 2.5, woodDarkMat, false).mesh;
+        addBox(x, y + 0.78, z, 1.65, 0.22, 2.35, new THREE.MeshStandardMaterial({ color: 0x6b2828, roughness: 0.95 }), false);
+        const spot = { type: 'hide', hideKind: 'bed', name: 'под кроватью', camPos: new THREE.Vector3(x, y + 0.36, z), exitPos: new THREE.Vector3(x + 1.6, y, z) };
+        hidingSpots.push(spot);
+        frame.userData = { interactable: spot };
+        interactables.push(frame);
+    }
+    addBedHide(-10.4, FLOOR2_Y, -7.8);
+
+    function addWardrobeHide(x, y, z, rotY) {
+        const box = addBox(x, y + 1.18, z, 1.3, 2.36, 0.95, woodDarkMat, false).mesh;
+        box.rotation.y = rotY;
+        const out = new THREE.Vector3(0, 0, 1.35).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+        const spot = { type: 'hide', hideKind: 'wardrobe', name: 'в шкафу', camPos: new THREE.Vector3(x, y + 1.35, z), exitPos: new THREE.Vector3(x + out.x, y, z + out.z) };
+        hidingSpots.push(spot);
+        box.userData = { interactable: spot };
+        interactables.push(box);
+    }
+    addWardrobeHide(-11.1, 0, 7.2, Math.PI / 2);
+    addWardrobeHide(-11.1, FLOOR2_Y, 6.2, Math.PI / 2);
+
+    function addVase(x, y, z) {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.44, 10), new THREE.MeshStandardMaterial({ color: 0xb0967b, roughness: 0.42 }));
+        mesh.position.set(x, y + 0.22, z);
+        scene.add(mesh);
+        vases.push({ mesh, x, y, z, broken: false });
+    }
+    addVase(-1.8, 0, 3.2);
+    addVase(-6.2, 0, 6.5);
+    addVase(5.5, 0, -2.5);
+    addVase(-6.0, FLOOR2_Y, 2.2);
+
+    // =========================================================================
+    // 6. ПРЕДМЕТЫ И РАНДОМНЫЙ СПАВН
+    // =========================================================================
+    const ITEM_DEFS = {
+        roomKey:    { name: 'Ключ от комнаты', icon: '🔑', color: 0xc0c8d4, kind: 'key' },
+        safeKey:    { name: 'Ключ от сейфа',   icon: '🗝️', color: 0x7cb8ff, kind: 'key' },
+        cellarKey:  { name: 'Ключ от подвала', icon: '🔒', color: 0xfbbf24, kind: 'key' },
+        padlockKey: { name: 'Ключ от замка',   icon: '🔐', color: 0xffb347, kind: 'key' },
+        masterKey:  { name: 'Главный ключ',    icon: '👑', color: 0xffd166, kind: 'key' },
+        crowbar:    { name: 'Монтировка',      icon: '🪝', color: 0xb91c1c, kind: 'tool' },
+        hammer:     { name: 'Молоток',         icon: '🔨', color: 0xd69f5c, kind: 'tool' },
+        boltCutters:{ name: 'Кусачки',         icon: '✂️', color: 0xe05252, kind: 'tool' },
+        screwdriver:{ name: 'Отвёртка',        icon: '🪛', color: 0x60a5fa, kind: 'tool' },
+        oilCan:     { name: 'Маслёнка',        icon: '🛢️', color: 0xa3e635, kind: 'tool' },
+        fuelCan:    { name: 'Канистра',        icon: '⛽', color: 0xc93838, kind: 'tool' },
+        fuse:       { name: 'Предохранитель',  icon: '⚡', color: 0x67e8f9, kind: 'tool' },
+        battery:    { name: 'Батарейка',       icon: '🔋', color: 0x4ade80, kind: 'consumable' },
+        medkit:     { name: 'Аптечка',         icon: '🩹', color: 0xf472b6, kind: 'consumable' },
+        sedative:   { name: 'Снотворное',      icon: '💊', color: 0xc084fc, kind: 'consumable' },
+        lure:       { name: 'Жестянка-приманка', icon: '🥫', color: 0xd4d4d8, kind: 'lure' },
+        note1:      { name: 'Записка (Подвал)', icon: '📜', color: 0xfde68a, kind: 'note', title: 'Записка у люка', body: 'Люк в подвал в гостиной заколочен и заперт. Нужны монтировка, ключ от подвала и маслёнка для тихого открытия.' },
+        note2:      { name: 'Записка (Генератор)', icon: '📜', color: 0xfde68a, kind: 'note', title: 'Пометка бабушки', body: 'В подвале стоит генератор: открутите крышку отвёрткой, залейте бензин и вставьте предохранитель. Бросок на Space отвлечёт меня.' }
+    };
+
+    function buildKeyModel(hexColor, ornate = false) {
+        const g = new THREE.Group();
+        const metal = new THREE.MeshStandardMaterial({ color: hexColor, emissive: hexColor, emissiveIntensity: 0.14, metalness: 0.88, roughness: 0.25 });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(ornate ? 0.085 : 0.068, 0.015, 10, 20), metal);
+        ring.position.set(0, 0.11, 0);
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.22, 0.014), metal);
+        shaft.position.set(0, -0.075, 0);
+        g.add(ring, shaft);
+        return g;
+    }
+
+    function createItemMesh(id) {
+        const def = ITEM_DEFS[id];
+        const grp = new THREE.Group();
+        if (id === 'hammer') {
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.36, 10), woodDarkMat);
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.072, 0.19), steelMat); head.position.set(0, 0.18, 0.01);
+            grp.add(shaft, head);
+        } else if (id === 'crowbar') {
+            grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.56, 10), new THREE.MeshStandardMaterial({ color: 0x991b1b, metalness: 0.72 })));
+        } else if (id === 'boltCutters') {
+            const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.36, 8), new THREE.MeshStandardMaterial({ color: 0xdc2626 })); armL.position.x = 0.04; armL.rotation.z = 0.14;
+            const armR = armL.clone(); armR.position.x = -0.04; armR.rotation.z = -0.14;
+            grp.add(armL, armR);
+        } else if (id === 'screwdriver') {
+            const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.15, 6), new THREE.MeshStandardMaterial({ color: 0x2563eb }));
+            const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.2, 8), steelMat); blade.position.y = 0.14;
+            grp.add(handle, blade);
+        } else if (id === 'oilCan') {
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.14, 14), new THREE.MeshStandardMaterial({ color: 0x65a30d, metalness: 0.65 }));
+            const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.02, 0.2, 8), steelMat); spout.position.set(0.06, 0.11, 0); spout.rotation.z = -0.58;
+            grp.add(body, spout);
+        } else if (id === 'fuelCan') {
+            grp.add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.15), new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.45 })));
+        } else if (id === 'fuse') {
+            const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.16, 12), new THREE.MeshStandardMaterial({ color: 0xcffafe, transparent: true, opacity: 0.7 })); glass.rotation.z = Math.PI / 2;
+            grp.add(glass);
+        } else if (id === 'battery') {
+            grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 12), new THREE.MeshStandardMaterial({ color: 0x16a34a })));
+        } else if (id === 'medkit') {
+            grp.add(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.09, 0.18), new THREE.MeshStandardMaterial({ color: 0xf8fafc })));
+        } else if (id === 'sedative') {
+            grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.17, 12), new THREE.MeshStandardMaterial({ color: 0xa855f7 })));
+        } else if (id === 'lure') {
+            grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.15, 14), steelMat));
+        } else if (def.kind === 'note') {
+            grp.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.16), new THREE.MeshStandardMaterial({ color: 0xe8d8b7 })));
+        } else {
+            grp.add(buildKeyModel(def.color, id === 'masterKey' || id === 'safeKey'));
+        }
+        return grp;
+    }
+
+    function spawnAllItemsRandomized() {
+        itemMeshes.forEach(it => { if (it.mesh.parent) it.mesh.parent.remove(it.mesh); });
+        itemMeshes.length = 0;
+        thrownItems.length = 0;
+        for (let i = interactables.length - 1; i >= 0; i--) {
+            if (interactables[i].userData?.interactable?.type === 'item') interactables.splice(i, 1);
+        }
+        drawers.forEach(d => { d.itemObj = null; d.open = false; d.drawer.position.z = 0.05; });
+        safeObj.itemObj = null; safeObj.open = false; safeObj.unlocked = false; safeObj.pivot.rotation.y = 0;
+
+        const openSpots = spawnSpots.filter(s => !s.inSafe && !s.inLockedRoom && !s.inCellar).sort(() => Math.random() - 0.5);
+        const safeSpot = spawnSpots.find(s => s.inSafe);
+        const lockedSpots = spawnSpots.filter(s => s.inLockedRoom);
+        const cellarSpots = spawnSpots.filter(s => s.inCellar);
+
+        const place = (id, spot) => {
+            if (!spot) return;
+            const mesh = createItemMesh(id);
+            const it = { type: 'item', id, name: ITEM_DEFS[id].name, icon: ITEM_DEFS[id].icon, mesh, picked: false, spot };
+            if (spot.drawerObj) {
+                mesh.position.set(0, -0.02, 0);
+                spot.drawerObj.drawer.add(mesh);
+                spot.drawerObj.itemObj = it;
+            } else {
+                mesh.position.copy(spot.pos);
+                scene.add(mesh);
+            }
+            mesh.traverse(ch => { if (ch.isMesh) ch.userData = { interactable: it }; });
+            interactables.push(mesh);
+            itemMeshes.push(it);
+            if (spot.inSafe) safeObj.itemObj = it;
+        };
+
+        place('crowbar', openSpots[0]);
+        place('cellarKey', openSpots[1]);
+        place('oilCan', openSpots[2]);
+        place('roomKey', openSpots[3]);
+        place('safeKey', openSpots[4]);
+        place('hammer', openSpots[5]);
+        place('boltCutters', openSpots[6]);
+        place('screwdriver', openSpots[7]);
+        place('lure', openSpots[8]);
+        place('note1', openSpots[9]);
+
+        place('masterKey', safeSpot);
+        place('padlockKey', lockedSpots[0]);
+        place('note2', lockedSpots[1] || openSpots[0]);
+
+        place('fuelCan', cellarSpots[0]);
+        place('fuse', cellarSpots[1]);
+        place('battery', cellarSpots[2] || openSpots[10]);
+        place('medkit', openSpots[10]);
+        place('sedative', openSpots[11]);
+    }
+
+    // =========================================================================
+    // 7. НАВИГАЦИОННЫЙ ГРАФ И ИИ БАБУШКИ
+    // =========================================================================
+    function createGrannyModel() {
+        const g = new THREE.Group();
+        const dress = new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.95 });
+        const skin = new THREE.MeshStandardMaterial({ color: 0xb5aaa0, roughness: 0.8 });
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 1.35, 10), dress);
+        body.position.y = 0.72; body.castShadow = true;
+        g.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 12), skin);
+        head.position.set(0, 1.62, 0.06);
+        g.add(head);
+        const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat); eyeL.position.set(-0.08, 1.64, 0.25);
+        const eyeR = eyeL.clone(); eyeR.position.x = 0.08;
+        g.add(eyeL, eyeR);
+
+        const armPivot = new THREE.Group();
+        armPivot.position.set(0.32, 1.28, 0);
+        const bat = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.03, 0.95, 8), woodDarkMat);
+        bat.position.set(0, -0.05, 0.52); bat.rotation.x = Math.PI / 2.2;
+        armPivot.add(bat);
+        g.add(armPivot);
+        g.userData = { armPivot, eyeL, eyeR };
+        return g;
+    }
+
+    const grannyMesh = createGrannyModel();
+    scene.add(grannyMesh);
+
+    const waypoints = [
+        new THREE.Vector3(7.5, 0, -4.5), new THREE.Vector3(-0.2, 0, 1.5), new THREE.Vector3(-7.0, 0, 4.0),
+        new THREE.Vector3(0.0, 0, -15.5), new THREE.Vector3(9.5, 0, -22.5), new THREE.Vector3(-9.5, 0, -23.5),
+        new THREE.Vector3(-0.2, 0, -0.6), new THREE.Vector3(0.0, FLOOR2_Y, -6.5), new THREE.Vector3(-6.5, FLOOR2_Y, 0.0),
+        new THREE.Vector3(7.5, FLOOR2_Y, -3.5)
+    ];
+
+    const NAV_NODES = [
+        { id: 'f1_hall', x: 0.0, y: 0, z: 1.5 }, { id: 'f1_exit', x: 0.0, y: 0, z: 7.2 },
+        { id: 'f1_living_d', x: -3.0, y: 0, z: -3.0 }, { id: 'f1_living', x: -5.8, y: 0, z: -3.0 },
+        { id: 'f1_living_s', x: -5.8, y: 0, z: 4.2 }, { id: 'f1_hatch', x: -8.5, y: 0, z: 5.5 },
+        { id: 'f1_kitchen_d', x: 4.0, y: 0, z: -5.15 }, { id: 'f1_kitchen', x: 7.8, y: 0, z: -5.15 },
+        { id: 'f1_pantry_d', x: 4.0, y: 0, z: 5.45 }, { id: 'f1_pantry', x: 7.8, y: 0, z: 5.45 },
+        { id: 'f1_yard_d', x: -1.0, y: 0, z: -10.0 }, { id: 'f1_stair_bot', x: 0.0, y: 0, z: -1.8 },
+        { id: 'f2_stair_top', x: 0.0, y: FLOOR2_Y, z: -5.4 }, { id: 'f2_hall', x: 0.0, y: FLOOR2_Y, z: 0.5 },
+        { id: 'f2_bed_d', x: -3.0, y: FLOOR2_Y, z: -2.75 }, { id: 'f2_bed', x: -6.8, y: FLOOR2_Y, z: -2.75 },
+        { id: 'f2_study_d', x: 3.0, y: FLOOR2_Y, z: -4.35 }, { id: 'f2_study', x: 7.5, y: FLOOR2_Y, z: -4.35 },
+        { id: 'f2_secret_d', x: 3.0, y: FLOOR2_Y, z: 7.65 }, { id: 'f2_secret', x: 7.5, y: FLOOR2_Y, z: 6.8 },
+        { id: 'b_stair_top', x: -8.5, y: BASEMENT_Y, z: 6.6 }, { id: 'b_center', x: -4.2, y: BASEMENT_Y, z: 0.0 },
+        { id: 'b_gen', x: 5.2, y: BASEMENT_Y, z: -4.5 }, { id: 'b_east', x: 5.6, y: BASEMENT_Y, z: 4.5 },
+        { id: 'yard_mid', x: -1.0, y: 0, z: -15.5 }, { id: 'yard_well', x: 0.0, y: 0, z: -21.2 },
+        { id: 'shed_d', x: 9.65, y: 0, z: -19.9 }, { id: 'shed', x: 9.65, y: 0, z: -22.8 },
+        { id: 'green_d', x: -8.9, y: 0, z: -20.7 }, { id: 'green', x: -9.6, y: 0, z: -23.8 }
+    ];
+
+    const NAV_EDGES = [
+        ['f1_hall', 'f1_exit'], ['f1_hall', 'f1_living_d'], ['f1_living_d', 'f1_living'], ['f1_living', 'f1_living_s'], ['f1_living_s', 'f1_hatch'],
+        ['f1_hall', 'f1_kitchen_d'], ['f1_kitchen_d', 'f1_kitchen'], ['f1_hall', 'f1_pantry_d'], ['f1_pantry_d', 'f1_pantry'],
+        ['f1_hall', 'f1_stair_bot'], ['f1_stair_bot', 'f1_yard_d'], ['f1_stair_bot', 'f2_stair_top'], ['f2_stair_top', 'f2_hall'],
+        ['f2_hall', 'f2_bed_d'], ['f2_bed_d', 'f2_bed'], ['f2_hall', 'f2_study_d'], ['f2_study_d', 'f2_study'],
+        ['f2_hall', 'f2_secret_d'], ['f2_secret_d', 'f2_secret'], ['f1_hatch', 'b_stair_top'], ['b_stair_top', 'b_center'],
+        ['b_center', 'b_gen'], ['b_center', 'b_east'], ['f1_yard_d', 'yard_mid'], ['yard_mid', 'yard_well'],
+        ['yard_mid', 'shed_d'], ['shed_d', 'shed'], ['yard_mid', 'green_d'], ['green_d', 'green']
+    ];
+
+    const DOOR_NODE_LOCKS = new Map([
+        ['f1_pantry_d', 'pantry_locked_door'], ['f2_secret_d', 'secret_locked_door'], ['f1_yard_d', 'yard_door'],
+        ['f1_living_d', 'living_door'], ['f1_kitchen_d', 'kitchen_door'], ['f2_bed_d', 'bedroom_door'],
+        ['f2_study_d', 'study_door'], ['shed_d', 'shed_door'], ['green_d', 'greenhouse_door']
+    ]);
+
+    const navAdj = new Map();
+    NAV_NODES.forEach(n => navAdj.set(n.id, []));
+    const navById = new Map(NAV_NODES.map(n => [n.id, n]));
+    for (const [a, b] of NAV_EDGES) {
+        const na = navById.get(a), nb = navById.get(b);
+        if (!na || !nb) continue;
+        const cost = Math.hypot(na.x - nb.x, na.z - nb.z) + Math.abs(na.y - nb.y) * 2.5;
+        navAdj.get(a).push({ to: b, cost }); navAdj.get(b).push({ to: a, cost });
+    }
+
+    function isNodeBlockedByLockedDoor(nodeId) {
+        const doorId = DOOR_NODE_LOCKS.get(nodeId);
+        if (!doorId) return false;
+        const d = doors.find(item => item.id === doorId);
+        return !!(d && d.lockedBy);
+    }
+
+    function nearestNavNode(x, y, z, allowLocked = false) {
+        let best = null, bestScore = Infinity;
+        for (const n of NAV_NODES) {
+            if (!allowLocked && isNodeBlockedByLockedDoor(n.id)) continue;
+            const score = Math.hypot(n.x - x, n.z - z) + Math.abs(n.y - y) * 3.0;
+            if (score < bestScore) { bestScore = score; best = n; }
+        }
+        return best || NAV_NODES[0];
+    }
+
+    function findNavPath(fromX, fromY, fromZ, toX, toY, toZ) {
+        const start = nearestNavNode(fromX, fromY, fromZ, true);
+        let goal = nearestNavNode(toX, toY, toZ, false);
+        if (isNodeBlockedByLockedDoor(goal.id)) goal = nearestNavNode(toX, toY, toZ, true);
+        if (start.id === goal.id) return [new THREE.Vector3(goal.x, goal.y, goal.z)];
+
+        const dist = new Map(), prev = new Map(), visited = new Set();
+        NAV_NODES.forEach(n => dist.set(n.id, Infinity));
+        dist.set(start.id, 0);
+
+        while (visited.size < NAV_NODES.length) {
+            let curId = null, curBest = Infinity;
+            for (const n of NAV_NODES) {
+                if (!visited.has(n.id) && dist.get(n.id) < curBest) { curBest = dist.get(n.id); curId = n.id; }
+            }
+            if (!curId || curId === goal.id) break;
+            visited.add(curId);
+            for (const edge of navAdj.get(curId) || []) {
+                if (edge.to !== goal.id && isNodeBlockedByLockedDoor(edge.to)) continue;
+                const alt = dist.get(curId) + edge.cost;
+                if (alt < dist.get(edge.to)) { dist.set(edge.to, alt); prev.set(edge.to, curId); }
+            }
+        }
+
+        const chain = [];
+        let trace = goal.id, guard = 0;
+        while (trace && trace !== start.id && guard++ < NAV_NODES.length + 2) {
+            const n = navById.get(trace);
+            if (n) chain.push(new THREE.Vector3(n.x, n.y, n.z));
+            trace = prev.get(trace);
+        }
+        chain.reverse();
+        if (chain.length === 0) chain.push(new THREE.Vector3(goal.x, goal.y, goal.z));
+        return chain;
+    }
+
+    function hasLineOfSight(ax, ay, az, bx, by, bz, pad = 0.0) {
+        if (Math.abs(ay - by) > 1.35) return false;
+        const origin = new THREE.Vector3(ax, ay + 1.45, az);
+        const target = new THREE.Vector3(bx, by + 1.45, bz);
+        const dir = target.clone().sub(origin);
+        const maxDist = dir.length();
+        if (maxDist < 0.05) return true;
+        dir.normalize();
+        const wallBoxes = colliders.filter(c => c.active && (c.maxY - c.minY) > 1.8);
+        for (const box of wallBoxes) {
+            const minX = box.minX - pad, maxX = box.maxX + pad;
+            const minZ = box.minZ - pad, maxZ = box.maxZ + pad;
+            const tmin = (minX - origin.x) / (dir.x || 1e-6), tmax = (maxX - origin.x) / (dir.x || 1e-6);
+            const t1 = Math.min(tmin, tmax), t2 = Math.max(tmin, tmax);
+            const tzmin = (minZ - origin.z) / (dir.z || 1e-6), tzmax = (maxZ - origin.z) / (dir.z || 1e-6);
+            const tz1 = Math.min(tzmin, tzmax), tz2 = Math.max(tzmin, tzmax);
+            const enter = Math.max(t1, tz1), exit = Math.min(t2, tz2);
+            if (exit >= Math.max(0, enter) && enter < maxDist - 0.25) return false;
+        }
+        return true;
+    }
+
+    const granny = {
+        x: 7.5, y: 0, z: -4.2, rotY: Math.PI,
+        state: 'patrol', target: null, patrolIdx: 0,
+        waitTimer: 0.6, alertTimer: 0, lookAroundTimer: 0, distractedCooldown: 0, sleepTimer: 0,
+        path: [], repathTimer: 0, stuckTimer: 0
+    };
+
+    // =========================================================================
+    // 8. ИГРОК, СЛОЖНОСТЬ И МУЛЬТИПЛЕЕР (P2P)
+    // =========================================================================
+    const player = {
+        x: -7.5, y: FLOOR2_Y, z: -4.5, vx: 0, vz: 0,
+        yaw: -Math.PI / 2, pitch: 0, eyeHeight: 1.58,
+        crouching: false, running: false, hiddenIn: null,
+        flashlightOn: true, battery: 100, hp: 100,
+        bobTime: 0, noise: 0, heldItem: null
+    };
+
+    let state = 'menu';
+    let day = 1;
+    let MAX_DAYS = 5;
+    let currentDiffKey = 'normal';
+    let hostRolePref = 'random';
+
+    const DIFFICULTIES = {
+        practice:  { label: 'Практика',   desc: 'Свободный режим без Бабушки: яркий свет, слабый туман.', hasGranny: false, patrolSpeed: 0, chaseSpeed: 0, investigateSpeed: 0, hearingMult: 0, detectDist: 0, lookAroundDur: 3.5, maxDays: 5, ambientColor: 0x6b7082, ambientIntensity: 0.92, bgColor: 0x10131e, fogColor: 0x141824, fogDensity: 0.018, flashIntensity: 3.1, flashFlickerChance: 1.0, heartMult: 0 },
+        easy:      { label: 'Лёгкий',     desc: 'Медленная Бабушка, слабый слух, долгий осмотр при отвлечении (5 дней).', hasGranny: true, patrolSpeed: 1.65, chaseSpeed: 2.8, investigateSpeed: 2.2, hearingMult: 0.7, detectDist: 6.5, lookAroundDur: 5.0, maxDays: 5, ambientColor: 0x4b4f60, ambientIntensity: 0.6, bgColor: 0x06070d, fogColor: 0x080a11, fogDensity: 0.048, flashIntensity: 2.9, flashFlickerChance: 0.992, heartMult: 0.85 },
+        normal:    { label: 'Нормальный', desc: 'Сбалансированный режим: стандартный слух и скорость Бабушки, 5 дней.', hasGranny: true, patrolSpeed: 2.05, chaseSpeed: 3.55, investigateSpeed: 2.65, hearingMult: 1.0, detectDist: 8.5, lookAroundDur: 3.5, maxDays: 5, ambientColor: 0x454958, ambientIntensity: 0.52, bgColor: 0x05060b, fogColor: 0x07080e, fogDensity: 0.055, flashIntensity: 2.8, flashFlickerChance: 0.985, heartMult: 1.0 },
+        hard:      { label: 'Сложный',    desc: 'Бабушка быстрее и чутче слышит, темнее атмосфера и гуще туман (5 дней).', hasGranny: true, patrolSpeed: 2.45, chaseSpeed: 4.15, investigateSpeed: 3.1, hearingMult: 1.25, detectDist: 10.5, lookAroundDur: 3.2, maxDays: 5, ambientColor: 0x343744, ambientIntensity: 0.36, bgColor: 0x040408, fogColor: 0x05050a, fogDensity: 0.072, flashIntensity: 2.55, flashFlickerChance: 0.975, heartMult: 1.15 },
+        extreme:   { label: 'Эксперт',    desc: 'Очень опасная Бабушка, плотный туман и всего 4 дня на побег.', hasGranny: true, patrolSpeed: 2.85, chaseSpeed: 4.75, investigateSpeed: 3.5, hearingMult: 1.5, detectDist: 12.5, lookAroundDur: 3.0, maxDays: 4, ambientColor: 0x262833, ambientIntensity: 0.24, bgColor: 0x030306, fogColor: 0x040407, fogDensity: 0.095, flashIntensity: 2.25, flashFlickerChance: 0.96, heartMult: 1.3 },
+        nightmare: { label: 'Кошмар',     desc: 'Кровавый туман, мерцающий фонарик, беспощадная Бабушка и 3 дня.', hasGranny: true, patrolSpeed: 3.25, chaseSpeed: 5.3, investigateSpeed: 3.9, hearingMult: 1.85, detectDist: 14.5, lookAroundDur: 2.5, maxDays: 3, ambientColor: 0x2a1010, ambientIntensity: 0.16, bgColor: 0x100202, fogColor: 0x160303, fogDensity: 0.115, flashIntensity: 1.9, flashFlickerChance: 0.92, heartMult: 1.5 }
+    };
+
+    function getDiff() { return DIFFICULTIES[currentDiffKey] || DIFFICULTIES.normal; }
+
+    function applyDifficultyVisuals() {
+        const cfg = getDiff();
+        ambient.color.setHex(cfg.ambientColor);
+        ambient.intensity = cfg.ambientIntensity;
+        scene.background.setHex(cfg.bgColor);
+        scene.fog.color.setHex(cfg.fogColor);
+        scene.fog.density = cfg.fogDensity;
+        grannyMesh.visible = cfg.hasGranny;
+        document.getElementById('diffBadge').textContent = cfg.label;
+        document.getElementById('diffDesc').textContent = cfg.desc;
+        document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b.dataset.diff === currentDiffKey));
+        document.querySelectorAll('[data-mpdiff]').forEach(b => b.classList.toggle('active', b.dataset.mpdiff === currentDiffKey));
+    }
+
+    const MP_PREFIX = 'granny3d-p2p-';
+    let mp = {
+        active: false, isHost: false, roomCode: '', peer: null, conn: null,
+        role: 'survivor', remoteReady: false, syncTimer: 0, freezeTimer: 0,
+        attackCooldown: 0, highlightTimer: 0, highlightPos: new THREE.Vector3(),
+        remoteState: { x: -7.5, y: FLOOR2_Y, z: -4.5, yaw: 0, hidden: false }
+    };
+
+    function createSurvivorModel() {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 1.28, 10), new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.75 }));
+        body.position.y = 0.68;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 10), new THREE.MeshStandardMaterial({ color: 0xe8c4a2, roughness: 0.7 }));
+        head.position.y = 1.52;
+        g.add(body, head);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 12), new THREE.MeshBasicMaterial({ color: 0xff2222, transparent: true, opacity: 0.78, depthTest: false }));
+        beacon.position.y = 1.05; beacon.renderOrder = 999; beacon.visible = false;
+        g.add(beacon);
+        g.userData = { beacon }; g.visible = false;
+        return g;
+    }
+    const survivorMesh = createSurvivorModel();
+    scene.add(survivorMesh);
+
+    function mpSend(data) { try { if (mp.conn && mp.conn.open) mp.conn.send(data); } catch (_) {} }
+    function setMpStatus(text) { const el = document.getElementById('mpStatus'); if (el) el.textContent = text; }
+    function genRoomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = '';
+        for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        return out;
+    }
+
+    function resetMpLobbyUI() {
+        document.getElementById('mpJoinControls').style.display = 'flex';
+        document.getElementById('mpLobbyInfo').style.display = 'none';
+        document.getElementById('mpStartBtn').style.display = 'none';
+        document.getElementById('mpDiffRow').style.display = 'none';
+        document.getElementById('mpRoleRow').style.display = 'none';
+        document.getElementById('roleBadge').style.display = 'none';
+        survivorMesh.visible = false;
+        document.getElementById('noiseArrow').style.display = 'none';
+        document.getElementById('freezeBanner').style.display = 'none';
+    }
+
+    function leaveMpRoom() {
+        if (mp.conn) { try { mp.conn.close(); } catch (_) {} mp.conn = null; }
+        if (mp.peer) { try { mp.peer.destroy(); } catch (_) {} mp.peer = null; }
+        mp.active = false; mp.isHost = false; mp.remoteReady = false; mp.roomCode = ''; mp.role = 'survivor';
+        resetMpLobbyUI();
+        setMpStatus('Вы вышли из лобби.');
+    }
+
+    function setupMpConnection(conn) {
+        mp.conn = conn;
+        conn.on('open', () => {
+            mp.active = true; mp.remoteReady = true;
+            document.getElementById('mpPlayersCount').textContent = '2 / 2';
+            if (mp.isHost) {
+                document.getElementById('mpDiffRow').style.display = 'flex';
+                document.getElementById('mpRoleRow').style.display = 'flex';
+                document.getElementById('mpStartBtn').style.display = 'inline-block';
+                setMpStatus('Игрок подключился (2/2)! Выберите роль и сложность.');
+                mpSend({ type: 'lobby_sync', diff: currentDiffKey });
+            } else {
+                setMpStatus('Вы в лобби (2/2). Ожидаем, пока хост начнёт раунд...');
+            }
+        });
+        conn.on('data', msg => handleMpMessage(msg));
+        conn.on('close', () => {
+            showToast('Второй игрок отключился.');
+            leaveMpRoom();
+            if (state === 'playing' || state === 'paused' || state === 'dayIntro' || state === 'note') {
+                state = 'menu';
+                if (document.pointerLockElement) document.exitPointerLock();
+                hud.style.display = 'none'; crosshair.style.display = 'none'; noteModal.style.display = 'none';
+                startScreen.style.display = 'flex';
+            }
+        });
+    }
+
+    function createMpLobby() {
+        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
+        leaveMpRoom();
+        if (currentDiffKey === 'practice') currentDiffKey = 'normal';
+        const code = genRoomCode();
+        mp.roomCode = code; mp.isHost = true;
+        setMpStatus('Создание комнаты...');
+        const peer = new Peer(MP_PREFIX + code, { debug: 0 });
+        mp.peer = peer;
+        peer.on('open', () => {
+            document.getElementById('mpJoinControls').style.display = 'none';
+            document.getElementById('mpLobbyInfo').style.display = 'block';
+            document.getElementById('mpCodeDisplay').textContent = code;
+            document.getElementById('mpPlayersCount').textContent = '1 / 2';
+            setMpStatus(`Лобби создано! Сообщите код ${code} второму игроку.`);
+        });
+        peer.on('connection', conn => {
+            if (mp.conn && mp.conn.open) { conn.close(); return; }
+            setupMpConnection(conn);
+        });
+        peer.on('error', err => setMpStatus('Ошибка P2P: ' + (err?.type || 'не удалось создать')));
+    }
+
+    function joinMpLobby() {
+        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
+        const raw = document.getElementById('mpCodeInput').value.trim().toUpperCase();
+        if (raw.length < 4) { setMpStatus('Введите корректный код комнаты.'); return; }
+        leaveMpRoom();
+        mp.roomCode = raw; mp.isHost = false;
+        setMpStatus(`Подключение к ${raw}...`);
+        const peer = new Peer({ debug: 0 });
+        mp.peer = peer;
+        peer.on('open', () => {
+            document.getElementById('mpJoinControls').style.display = 'none';
+            document.getElementById('mpLobbyInfo').style.display = 'block';
+            document.getElementById('mpCodeDisplay').textContent = raw;
+            document.getElementById('mpPlayersCount').textContent = '1 / 2';
+            const conn = peer.connect(MP_PREFIX + raw, { reliable: true });
+            setupMpConnection(conn);
+        });
+        peer.on('error', () => setMpStatus('Комната не найдена или недоступна.'));
+    }
+
+    function startMpMatchAsHost() {
+        if (!mp.isHost || !mp.conn || !mp.conn.open) return;
+        if (currentDiffKey === 'practice') currentDiffKey = 'normal';
+        let hostIsGranny = false;
+        if (hostRolePref === 'granny') hostIsGranny = true;
+        else if (hostRolePref === 'survivor') hostIsGranny = false;
+        else hostIsGranny = Math.random() < 0.5;
+        mpSend({ type: 'start_match', diff: currentDiffKey, role: hostIsGranny ? 'survivor' : 'granny' });
+        beginMpMatch(currentDiffKey, hostIsGranny ? 'granny' : 'survivor');
+    }
+
+    function beginMpMatch(diffKey, role) {
+        sound.unlock();
+        currentDiffKey = (diffKey === 'practice') ? 'normal' : diffKey;
+        mp.role = role;
+        const cfg = getDiff();
+        MAX_DAYS = cfg.maxDays;
+        day = 1;
+        applyDifficultyVisuals();
+
+        if (mp.role === 'granny') {
+            scene.fog.density = cfg.fogDensity * 1.15;
+            document.getElementById('roleBadge').textContent = '👹 Вы: Гренни';
+        } else {
+            document.getElementById('roleBadge').textContent = '🏃 Вы: Выживший';
+        }
+        document.getElementById('roleBadge').style.display = 'flex';
+
+        exitDoor.boardsDone = exitDoor.chainsDone = exitDoor.padlockDone = exitDoor.panelDone = exitDoor.fuelDone = exitDoor.fuseDone = exitDoor.masterDone = false;
+        exitDoor.boardMesh.visible = exitDoor.chainMesh.visible = exitDoor.padlockMesh.visible = exitDoor.masterMesh.visible = true;
+        cellarHatch.plankDone = cellarHatch.padlockDone = cellarHatch.lubed = cellarHatch.open = false;
+        cellarHatch.plankMesh.visible = cellarHatch.lockMesh.visible = true;
+        cellarHatch.col.active = true; cellarHatch.pivot.rotation.x = 0;
+        player.heldItem = null; player.battery = 100; player.hp = 100;
+        doors.forEach(d => { d.open = false; d.col.active = true; });
+        spawnAllItemsRandomized();
+        vases.forEach(v => { v.broken = false; v.mesh.visible = true; });
+        updateHeldUI();
+        startScreen.style.display = 'none'; endScreen.style.display = 'none'; pauseScreen.style.display = 'none'; noteModal.style.display = 'none';
+        hud.style.display = 'flex'; crosshair.style.display = 'block';
+        beginMpDay();
+    }
+
+    function beginMpDay() {
+        state = 'dayIntro';
+        mp.freezeTimer = 10.0; mp.highlightTimer = 0;
+        document.getElementById('noiseArrow').style.display = 'none';
+        survivorMesh.userData.beacon.visible = false;
+        player.hiddenIn = null; player.noise = 0; player.vx = 0; player.vz = 0;
+        hideMask.style.display = 'none';
+
+        if (mp.role === 'granny') {
+            player.x = 7.5; player.y = 0; player.z = -4.2; player.yaw = Math.PI; player.pitch = 0;
+            grannyMesh.visible = false; survivorMesh.visible = true;
+        } else {
+            player.x = -7.5; player.y = FLOOR2_Y; player.z = -4.5; player.yaw = -Math.PI / 2; player.pitch = 0;
+            grannyMesh.visible = true; survivorMesh.visible = false;
+        }
+        camera.rotation.order = 'YXZ'; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch; camera.rotation.z = 0;
+
+        document.getElementById('dayText').textContent = `День ${day} / ${MAX_DAYS}`;
+        document.getElementById('dayScreenTitle').textContent = `ДЕНЬ ${day}`;
+        document.getElementById('dayScreenSub').textContent = mp.role === 'granny'
+            ? 'Вы — Гренни! Ждите 10 сек., затем поймайте выжившего (ЛКМ — бита).'
+            : 'Вы — Выживший! У вас 10 сек. форы — прячьтесь и ищите предметы.';
+        dayScreen.style.display = 'flex';
+        setTimeout(() => {
+            dayScreen.style.display = 'none';
+            state = 'playing';
+            if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock();
+        }, 1800);
+    }
+
+    function handleMpMessage(msg) {
+        if (!msg || !msg.type) return;
+        if (msg.type === 'lobby_sync') { currentDiffKey = msg.diff; applyDifficultyVisuals(); }
+        else if (msg.type === 'start_match') beginMpMatch(msg.diff, msg.role);
+        else if (msg.type === 'state') mp.remoteState = msg;
+        else if (msg.type === 'noise' && mp.role === 'granny') {
+            const cfg = getDiff();
+            const d = Math.hypot(player.x - msg.x, player.z - msg.z) + Math.abs(player.y - msg.y) * 1.2;
+            if (d <= msg.radius * cfg.hearingMult || msg.force) {
+                mp.highlightPos.set(msg.x, msg.y, msg.z);
+                mp.highlightTimer = 2.0 + cfg.hearingMult * 2.5;
+            }
+        } else if (msg.type === 'caught' && mp.role === 'survivor') triggerMpCaught();
+        else if (msg.type === 'escaped' && mp.role === 'granny') endMpGame(false, 'Выживший успел сбежать из поместья!');
+    }
+
+    function triggerMpCaught() {
+        if (state !== 'playing') return;
+        state = 'jumpscare';
+        if (document.pointerLockElement) document.exitPointerLock();
+        sound.playJumpscare();
+        dangerFlash.style.background = 'rgba(190, 0, 0, 0.6)';
+        setTimeout(() => {
+            dangerFlash.style.background = 'rgba(160, 0, 0, 0)';
+            if (day >= MAX_DAYS) {
+                endMpGame(mp.role === 'granny', mp.role === 'granny' ? 'Вы поймали выжившего на последнем дне! Победа Гренни!' : `${MAX_DAYS} дней истекли. Гренни победила.`);
+            } else { day++; beginMpDay(); }
+        }, 1150);
+    }
+
+    function endMpGame(isWin, desc) {
+        state = isWin ? 'win' : 'lose';
+        if (document.pointerLockElement) document.exitPointerLock();
+        hud.style.display = 'none'; crosshair.style.display = 'none';
+        document.getElementById('noiseArrow').style.display = 'none';
+        document.getElementById('freezeBanner').style.display = 'none';
+        document.getElementById('endTitle').textContent = isWin ? 'Победа!' : 'Поражение';
+        document.getElementById('endTitle').className = 'end-title ' + (isWin ? 'end-win' : 'end-lose');
+        document.getElementById('endDesc').textContent = desc;
+        endScreen.style.display = 'flex';
+    }
+
+    const keys = {};
+    let toastTimer = 0;
+    let menuAngle = 0;
+    let activeInteract = null;
+    const raycaster = new THREE.Raycaster();
+    raycaster.far = 3.2;
+
+    const hud = document.getElementById('hud');
+    const crosshair = document.getElementById('crosshair');
+    const promptEl = document.getElementById('prompt');
+    const toastEl = document.getElementById('toast');
+    const noteModal = document.getElementById('noteModal');
+    const startScreen = document.getElementById('startScreen');
+    const pauseScreen = document.getElementById('pauseScreen');
+    const dayScreen = document.getElementById('dayScreen');
+    const endScreen = document.getElementById('endScreen');
+    const dangerFlash = document.getElementById('dangerFlash');
+    const hideMask = document.getElementById('hideMask');
+
+    function showToast(msg, dur = 2.4) {
+        toastEl.textContent = msg; toastEl.classList.add('show'); toastTimer = dur;
+    }
+
+    function updateHeldUI() {
+        while (heldGroup.children.length > 0) heldGroup.remove(heldGroup.children[0]);
+        if (player.heldItem) {
+            document.getElementById('heldIcon').textContent = player.heldItem.icon;
+            document.getElementById('heldName').textContent = player.heldItem.name;
+            const mini = createItemMesh(player.heldItem.id); mini.scale.set(0.8, 0.8, 0.8);
+            heldGroup.add(mini);
+        } else {
+            document.getElementById('heldIcon').textContent = '∅';
+            document.getElementById('heldName').textContent = 'Пусто';
+        }
+        document.getElementById('obj-cellar').classList.toggle('done', cellarHatch.open);
+        document.getElementById('obj-boards').classList.toggle('done', exitDoor.boardsDone);
+        document.getElementById('obj-chains').classList.toggle('done', exitDoor.chainsDone);
+        document.getElementById('obj-padlock').classList.toggle('done', exitDoor.padlockDone);
+        document.getElementById('obj-power').classList.toggle('done', exitDoor.panelDone && exitDoor.fuelDone && exitDoor.fuseDone);
+        document.getElementById('obj-master').classList.toggle('done', exitDoor.masterDone);
+        document.getElementById('hpBadge').textContent = `❤️ ${Math.round(player.hp)}%`;
+        document.getElementById('batBadge').textContent = `🔋 ${Math.round(player.battery)}%`;
+    }
+
+    function getRoomName(x, y, z) {
+        if (y < -1.6) return 'Подвал • Генераторная';
+        if (z < -10) {
+            if (x > 6.2 && z < -19.2) return 'Двор • Сарай';
+            if (x < -6.5 && z < -20.2) return 'Двор • Теплица';
+            return 'Двор';
+        }
+        const fl = y > FLOOR2_Y * 0.5 ? '2 этаж' : '1 этаж';
+        if (y > FLOOR2_Y * 0.5) {
+            if (x < -3) return `${fl} • Спальня`;
+            if (x > 3 && z < 2) return `${fl} • Кабинет`;
+            if (x > 3) return `${fl} • Тайная комната`;
+            return `${fl} • Коридор`;
+        }
+        if (x < -3) return `${fl} • Гостиная`;
+        if (x > 4 && z < 1) return `${fl} • Кухня`;
+        if (x > 4) return `${fl} • Кладовая`;
+        if (z > 6) return `${fl} • Выход`;
+        return `${fl} • Холл`;
+    }
+
+    function resolveCollision(x, y, z, r) {
+        let nx = Math.max(MAP_BOUNDS.minX + r, Math.min(MAP_BOUNDS.maxX - r, x));
+        let nz = Math.max(MAP_BOUNDS.minZ + r, Math.min(MAP_BOUNDS.maxZ - r, z));
+        for (const c of colliders) {
+            if (!c.active) continue;
+            if (y + 1.4 < c.minY || y + 0.3 > c.maxY) continue;
+            const cx = Math.max(c.minX, Math.min(nx, c.maxX));
+            const cz = Math.max(c.minZ, Math.min(nz, c.maxZ));
+            const dx = nx - cx, dz = nz - cz;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < r * r) { const dist = Math.sqrt(dSq) || 0.001; nx += (dx / dist) * (r - dist); nz += (dz / dist) * (r - dist); }
+        }
+        return { x: nx, z: nz };
+    }
+
+    function emitNoise(x, y, z, radius, isDistraction = false) {
+        if (state !== 'playing') return;
+        if (mp.active && mp.role === 'survivor') { mpSend({ type: 'noise', x, y, z, radius, force: !!isDistraction }); return; }
+        if (mp.active) return;
+        const cfg = getDiff();
+        if (!cfg.hasGranny || granny.sleepTimer > 0) return;
+        const d = Math.hypot(granny.x - x, granny.z - z) + Math.abs(granny.y - y) * 1.2;
+        if (isDistraction) {
+            granny.state = 'distracted'; granny.target = new THREE.Vector3(x, y, z);
+            granny.path = findNavPath(granny.x, granny.y, granny.z, x, y, z);
+            granny.repathTimer = 1.4; granny.alertTimer = 14.0; granny.lookAroundTimer = 0; granny.distractedCooldown = 2.0;
+            showToast('Она услышала шум и бежит проверять!');
+        } else if (d <= radius * cfg.hearingMult && granny.state !== 'chase' && granny.state !== 'distracted') {
+            granny.state = 'investigate'; granny.target = new THREE.Vector3(x, y, z);
+            granny.path = findNavPath(granny.x, granny.y, granny.z, x, y, z);
+            granny.repathTimer = 1.2; granny.alertTimer = 8.5;
+            showToast('Она услышала шум и спешит на него!');
+        }
+    }
+
+    function dropHeldItem() {
+        if (state !== 'playing' || !player.heldItem || player.hiddenIn) return;
+        const id = player.heldItem.id;
+        const mesh = createItemMesh(id);
+        const dropPos = new THREE.Vector3(player.x - Math.sin(player.yaw) * 0.9, player.y + 0.25, player.z - Math.cos(player.yaw) * 0.9);
+        mesh.position.copy(dropPos); scene.add(mesh);
+        const it = { type: 'item', id, name: ITEM_DEFS[id].name, icon: ITEM_DEFS[id].icon, mesh, picked: false };
+        mesh.traverse(ch => { if (ch.isMesh) ch.userData = { interactable: it }; });
+        interactables.push(mesh); itemMeshes.push(it);
+        player.heldItem = null; updateHeldUI(); sound.playDrop();
+        emitNoise(dropPos.x, dropPos.y, dropPos.z, 12.0, false);
+        showToast('Предмет положен (тише)');
+    }
+
+    function throwHeldItem() {
+        if (state !== 'playing' || !player.heldItem || player.hiddenIn) return;
+        const id = player.heldItem.id;
+        const mesh = createItemMesh(id);
+        const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ')).normalize();
+        const startPos = new THREE.Vector3(player.x + dir.x * 0.65, player.y + player.eyeHeight - 0.1 + dir.y * 0.5, player.z + dir.z * 0.65);
+        mesh.position.copy(startPos); scene.add(mesh);
+        const it = { type: 'item', id, name: ITEM_DEFS[id].name, icon: ITEM_DEFS[id].icon, mesh, picked: false };
+        mesh.traverse(ch => { if (ch.isMesh) ch.userData = { interactable: it }; });
+        interactables.push(mesh); itemMeshes.push(it);
+        const power = id === 'lure' ? 13.0 : 11.2;
+        thrownItems.push({ it, mesh, vel: new THREE.Vector3(dir.x * power, dir.y * power + 2.0, dir.z * power), rotVel: new THREE.Vector3(6 + Math.random() * 5, 4 + Math.random() * 4, 5 + Math.random() * 4), hasImpacted: false });
+        player.heldItem = null; updateHeldUI();
+    }
+
+    function openNote(def) {
+        state = 'note';
+        if (document.pointerLockElement) document.exitPointerLock();
+        document.getElementById('noteTitle').textContent = def.title;
+        document.getElementById('noteBody').textContent = def.body;
+        noteModal.style.display = 'flex';
+    }
+
+    function closeNote() {
+        noteModal.style.display = 'none';
+        if (state === 'note') { state = 'playing'; if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); }
+    }
+
+    function handleInteract() {
+        if (state !== 'playing') return;
+        if (player.hiddenIn) {
+            player.x = player.hiddenIn.exitPos.x; player.y = player.hiddenIn.exitPos.y; player.z = player.hiddenIn.exitPos.z;
+            player.hiddenIn = null; hideMask.style.display = 'none'; sound.playDoorCreak(true); return;
+        }
+        if (!activeInteract) return;
+
+        if (activeInteract.type === 'cellarHatch') {
+            if (!cellarHatch.plankDone) {
+                if (player.heldItem?.id === 'crowbar') { cellarHatch.plankDone = true; cellarHatch.plankMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playSafeClunk(); emitNoise(cellarHatch.x, 0, cellarHatch.z, 12, false); showToast('Планка снята! Остался замок (Ключ от подвала)'); }
+                else showToast('Люк заколочен! Нужна Монтировка');
+                return;
+            }
+            if (!cellarHatch.padlockDone) {
+                if (player.heldItem?.id === 'cellarKey') { cellarHatch.padlockDone = true; cellarHatch.lockMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Замок снят! Смажьте петли Маслёнкой или откройте люк'); }
+                else showToast('Навесной замок! Нужен Ключ от подвала');
+                return;
+            }
+            if (!cellarHatch.open && !cellarHatch.lubed && player.heldItem?.id === 'oilCan') { cellarHatch.lubed = true; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Петли смазаны! Люк откроется бесшумно'); return; }
+            cellarHatch.open = !cellarHatch.open; cellarHatch.col.active = !cellarHatch.open;
+            if (!cellarHatch.lubed) { sound.playDoorCreak(cellarHatch.open); emitNoise(cellarHatch.x, 0, cellarHatch.z, 14, false); }
+        } else if (activeInteract.type === 'door') {
+            if (activeInteract.lockedBy) {
+                if (player.heldItem && player.heldItem.id === activeInteract.lockedBy) { activeInteract.lockedBy = null; activeInteract.open = true; activeInteract.col.active = false; sound.playKeyJingle(); showToast('Дверь отперта!'); }
+                else showToast(`Заперто! Нужен: ${ITEM_DEFS[activeInteract.lockedBy].name}`);
+            } else { activeInteract.open = !activeInteract.open; activeInteract.col.active = !activeInteract.open; sound.playDoorCreak(activeInteract.open); emitNoise(activeInteract.pos.x, activeInteract.pos.y, activeInteract.pos.z, 8.0, false); }
+        } else if (activeInteract.type === 'drawer') {
+            activeInteract.open = !activeInteract.open; sound.playDrawerSlide(); emitNoise(player.x, player.y, player.z, 5.5, false);
+        } else if (activeInteract.type === 'safe') {
+            if (!activeInteract.unlocked) {
+                if (player.heldItem && player.heldItem.id === 'safeKey') { activeInteract.unlocked = true; activeInteract.open = true; sound.playSafeClunk(); showToast('Сейф открыт!'); }
+                else showToast('Сейф заперт! Нужен: Ключ от сейфа');
+            } else { activeInteract.open = !activeInteract.open; sound.playSafeClunk(); }
+        } else if (activeInteract.type === 'generator') {
+            if (!exitDoor.panelDone) {
+                if (player.heldItem?.id === 'screwdriver') { exitDoor.panelDone = true; player.heldItem = null; updateHeldUI(); sound.playSafeClunk(); showToast('Крышка генератора откручена!'); }
+                else showToast('Нужна Отвёртка, чтобы открыть панель генератора');
+                return;
+            }
+            if (player.heldItem?.id === 'fuelCan' && !exitDoor.fuelDone) { exitDoor.fuelDone = true; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Бензин залит в генератор!'); }
+            else if (player.heldItem?.id === 'fuse' && !exitDoor.fuseDone) { exitDoor.fuseDone = true; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Предохранитель установлен!'); }
+            else if (exitDoor.fuelDone && exitDoor.fuseDone) showToast('Генератор готов! Питание выхода подано.');
+            else showToast('Генератору нужны: Канистра и Предохранитель');
+        } else if (activeInteract.type === 'item' && !activeInteract.picked) {
+            const def = ITEM_DEFS[activeInteract.id];
+            if (def.kind === 'note') { openNote(def); return; }
+            if (activeInteract.id === 'battery') { activeInteract.picked = true; if (activeInteract.mesh.parent) activeInteract.mesh.parent.remove(activeInteract.mesh); player.battery = Math.min(100, player.battery + 45); updateHeldUI(); sound.playKeyJingle(); showToast('Батарея фонарика заряжена (+45%)'); return; }
+            if (activeInteract.id === 'medkit') { activeInteract.picked = true; if (activeInteract.mesh.parent) activeInteract.mesh.parent.remove(activeInteract.mesh); player.hp = Math.min(100, player.hp + 50); updateHeldUI(); sound.playKeyJingle(); showToast('Здоровье восстановлено (+50%)'); return; }
+            if (activeInteract.id === 'sedative') { activeInteract.picked = true; if (activeInteract.mesh.parent) activeInteract.mesh.parent.remove(activeInteract.mesh); granny.sleepTimer = 18.0; granny.state = 'patrol'; updateHeldUI(); sound.playKeyJingle(); showToast('Бабушка уснула на 18 сек!'); return; }
+            if (player.heldItem) dropHeldItem();
+            activeInteract.picked = true; if (activeInteract.mesh.parent) activeInteract.mesh.parent.remove(activeInteract.mesh); activeInteract.mesh.visible = false;
+            player.heldItem = { id: activeInteract.id, name: activeInteract.name, icon: activeInteract.icon };
+            updateHeldUI(); sound.playKeyJingle(); showToast(`Взято: ${activeInteract.name}`);
+        } else if (activeInteract.type === 'hide') {
+            player.hiddenIn = activeInteract; hideMask.className = activeInteract.hideKind === 'bed' ? 'bed' : ''; hideMask.style.display = 'block'; sound.playDoorCreak(false);
+        } else if (activeInteract.type === 'exit') {
+            if (!exitDoor.boardsDone && player.heldItem?.id === 'hammer') { exitDoor.boardsDone = true; exitDoor.boardMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playDoorCreak(true); emitNoise(exitDoor.x, 0, exitDoor.z, 12, false); showToast('Доски сняты!'); return; }
+            if (!exitDoor.chainsDone && player.heldItem?.id === 'boltCutters') { exitDoor.chainsDone = true; exitDoor.chainMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playSafeClunk(); showToast('Цепи перекушены!'); return; }
+            if (!exitDoor.padlockDone && player.heldItem?.id === 'padlockKey') { exitDoor.padlockDone = true; exitDoor.padlockMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Навесной замок открыт!'); return; }
+            if (!exitDoor.masterDone && player.heldItem?.id === 'masterKey') { exitDoor.masterDone = true; exitDoor.masterMesh.visible = false; player.heldItem = null; updateHeldUI(); sound.playKeyJingle(); showToast('Главный замок открыт!'); return; }
+            if (exitDoor.boardsDone && exitDoor.chainsDone && exitDoor.padlockDone && exitDoor.panelDone && exitDoor.fuelDone && exitDoor.fuseDone && exitDoor.masterDone) winGame();
+            else showToast('Выполните все этапы побега (включая подвал и генератор)');
+        }
+    }
+
+    function startNewGame() {
+        sound.unlock();
+        const cfg = getDiff();
+        MAX_DAYS = cfg.maxDays; day = 1;
+        applyDifficultyVisuals();
+        document.getElementById('roleBadge').style.display = 'none';
+        survivorMesh.visible = false;
+        exitDoor.boardsDone = exitDoor.chainsDone = exitDoor.padlockDone = exitDoor.panelDone = exitDoor.fuelDone = exitDoor.fuseDone = exitDoor.masterDone = false;
+        exitDoor.boardMesh.visible = exitDoor.chainMesh.visible = exitDoor.padlockMesh.visible = exitDoor.masterMesh.visible = true;
+        cellarHatch.plankDone = cellarHatch.padlockDone = cellarHatch.lubed = cellarHatch.open = false;
+        cellarHatch.plankMesh.visible = cellarHatch.lockMesh.visible = true; cellarHatch.col.active = true; cellarHatch.pivot.rotation.x = 0;
+        player.heldItem = null; player.battery = 100; player.hp = 100;
+        doors.forEach(d => { d.open = false; d.col.active = true; });
+        spawnAllItemsRandomized();
+        vases.forEach(v => { v.broken = false; v.mesh.visible = true; });
+        updateHeldUI();
+        startScreen.style.display = 'none'; endScreen.style.display = 'none'; pauseScreen.style.display = 'none'; noteModal.style.display = 'none';
+        hud.style.display = 'flex'; crosshair.style.display = 'block';
+        beginDay();
+    }
+
+    function beginDay() {
+        state = 'dayIntro';
+        const cfg = getDiff();
+        player.x = -7.5; player.y = FLOOR2_Y; player.z = -4.5; player.vx = 0; player.vz = 0;
+        player.yaw = -Math.PI / 2; player.pitch = 0;
+        camera.rotation.order = 'YXZ'; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch; camera.rotation.z = 0;
+        player.hiddenIn = null; player.noise = 0; hideMask.style.display = 'none';
+
+        granny.x = 7.5; granny.y = 0; granny.z = -4.2; granny.state = 'patrol'; granny.target = null;
+        granny.waitTimer = 0.8; granny.lookAroundTimer = 0; granny.distractedCooldown = 0; granny.sleepTimer = 0;
+        granny.path = []; granny.repathTimer = 0; granny.stuckTimer = 0;
+
+        if (!cfg.hasGranny) {
+            document.getElementById('dayText').textContent = 'Свободный режим';
+            document.getElementById('dayScreenTitle').textContent = 'ПРАКТИКА';
+            document.getElementById('dayScreenSub').textContent = 'Изучите подвал, этажи, сарай и теплицу...';
+        } else {
+            document.getElementById('dayText').textContent = `День ${day} / ${MAX_DAYS}`;
+            document.getElementById('dayScreenTitle').textContent = `ДЕНЬ ${day}`;
+            document.getElementById('dayScreenSub').textContent = 'Обыщите подвал, этажи, сарай и теплицу...';
+        }
+        dayScreen.style.display = 'flex';
+        setTimeout(() => { dayScreen.style.display = 'none'; state = 'playing'; if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); }, 1800);
+    }
+
+    function triggerJumpscare() {
+        if (state !== 'playing') return;
+        state = 'jumpscare';
+        if (document.pointerLockElement) document.exitPointerLock();
+        sound.playJumpscare();
+        dangerFlash.style.background = 'rgba(190, 0, 0, 0.6)';
+        camera.position.set(granny.x + Math.sin(granny.rotY) * 0.9, granny.y + 1.62, granny.z + Math.cos(granny.rotY) * 0.9);
+        camera.lookAt(granny.x, granny.y + 1.6, granny.z);
+
+        setTimeout(() => {
+            dangerFlash.style.background = 'rgba(160, 0, 0, 0)';
+            if (day >= MAX_DAYS) {
+                state = 'lose'; hud.style.display = 'none'; crosshair.style.display = 'none';
+                document.getElementById('endTitle').textContent = 'Вас поймали...';
+                document.getElementById('endTitle').className = 'end-title end-lose';
+                document.getElementById('endDesc').textContent = `${MAX_DAYS} дней истекли. Вы навсегда остались в поместье Granny.`;
+                endScreen.style.display = 'flex';
+            } else { day++; beginDay(); }
+        }, 1150);
+    }
+
+    function winGame() {
+        if (mp.active) { mpSend({ type: 'escaped' }); endMpGame(true, `Вы сбежали от игрока-Гренни на ${day}-й день!`); return; }
+        state = 'win';
+        if (document.pointerLockElement) document.exitPointerLock();
+        sound.playKeyJingle(); hud.style.display = 'none'; crosshair.style.display = 'none';
+        document.getElementById('endTitle').textContent = 'Вы сбежали!';
+        document.getElementById('endTitle').className = 'end-title end-win';
+        document.getElementById('endDesc').textContent = `Вы открыли подвал, запустили генератор и сбежали на ${day}-й день!`;
+        endScreen.style.display = 'flex';
+    }
+
+    // =========================================================================
+    // 9. ИГРОВОЙ ЦИКЛ
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function update(dt) {
+        const t = clock.elapsedTime;
+        if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.remove('show'); }
+
+        for (const b of bulbs) {
+            const flick = Math.sin(t * 7.5 + b.phase) * 0.03 + Math.sin(t * 23.0 + b.phase) * 0.015;
+            b.light.intensity = Math.max(0.18, b.base + flick);
+        }
+
+        if (state === 'menu') {
+            menuAngle += dt * 0.14;
+            camera.position.set(Math.sin(menuAngle) * 15, 5.6, -18 + Math.cos(menuAngle) * 8);
+            camera.lookAt(0, 1.8, -4);
+            return;
+        }
+
+        doors.forEach(d => {
+            const target = (d.open && !d.lockedBy) ? d.openRot : d.baseRot;
+            d.pivot.rotation.y += (target - d.pivot.rotation.y) * Math.min(1, dt * 6);
+            d.col.active = !(d.open && !d.lockedBy);
+        });
+        const hatchTarget = cellarHatch.open ? -Math.PI / 2.2 : 0;
+        cellarHatch.pivot.rotation.x += (hatchTarget - cellarHatch.pivot.rotation.x) * Math.min(1, dt * 6);
+
+        drawers.forEach(d => { const targetZ = d.open ? 0.42 : 0.05; d.drawer.position.z += (targetZ - d.drawer.position.z) * Math.min(1, dt * 8); });
+        const safeTarget = safeObj.open ? -Math.PI / 1.8 : 0;
+        safeObj.pivot.rotation.y += (safeTarget - safeObj.pivot.rotation.y) * Math.min(1, dt * 6);
+
+        for (let i = thrownItems.length - 1; i >= 0; i--) {
+            const ti = thrownItems[i];
+            if (ti.it.picked) { thrownItems.splice(i, 1); continue; }
+            ti.vel.y += -18.0 * dt;
+            const nextX = ti.mesh.position.x + ti.vel.x * dt, nextY = ti.mesh.position.y + ti.vel.y * dt, nextZ = ti.mesh.position.z + ti.vel.z * dt;
+            const col = resolveCollision(nextX, nextY, nextZ, 0.14);
+            if (Math.abs(col.x - nextX) > 0.001) ti.vel.x *= -0.35;
+            if (Math.abs(col.z - nextZ) > 0.001) ti.vel.z *= -0.35;
+            ti.mesh.position.set(col.x, nextY, col.z);
+            ti.mesh.rotation.x += ti.rotVel.x * dt; ti.mesh.rotation.y += ti.rotVel.y * dt; ti.mesh.rotation.z += ti.rotVel.z * dt;
+            const groundY = getGroundY(ti.mesh.position.x, ti.mesh.position.z, ti.mesh.position.y) + 0.14;
+            if (ti.mesh.position.y <= groundY) {
+                ti.mesh.position.y = groundY;
+                if (!ti.hasImpacted) { ti.hasImpacted = true; sound.playDrop(); emitNoise(ti.mesh.position.x, ti.mesh.position.y, ti.mesh.position.z, 99.0, true); }
+                if (Math.abs(ti.vel.y) > 1.2) { ti.vel.y *= -0.38; ti.vel.x *= 0.65; ti.vel.z *= 0.65; ti.rotVel.multiplyScalar(0.55); }
+                else { ti.vel.set(0, 0, 0); thrownItems.splice(i, 1); }
+            }
+        }
+
+        if (state !== 'playing') return;
+
+        if (!player.hiddenIn) {
+            const isMpGranny = mp.active && mp.role === 'granny';
+            const grannyFrozen = isMpGranny && mp.freezeTimer > 0;
+            const fwd = grannyFrozen ? 0 : ((keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0));
+            const str = grannyFrozen ? 0 : ((keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0));
+            player.crouching = !isMpGranny && !!(keys['KeyC'] || keys['ControlLeft']);
+            const moving = fwd !== 0 || str !== 0;
+            player.running = !isMpGranny && !!(keys['ShiftLeft'] || keys['ShiftRight']) && !player.crouching && moving;
+
+            const cfg = getDiff();
+            const speed = isMpGranny ? cfg.chaseSpeed : (player.crouching ? 2.2 : (player.running ? 5.25 : 3.6));
+            player.eyeHeight += ((player.crouching ? 0.96 : 1.58) - player.eyeHeight) * Math.min(1, dt * 10);
+
+            let targetVx = 0, targetVz = 0;
+            if (moving) {
+                const len = Math.hypot(fwd, str); const f = fwd / len, s = str / len;
+                const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+                targetVx = (-sin * f + cos * s) * speed; targetVz = (-cos * f - sin * s) * speed;
+            }
+            const accel = moving ? 12.0 : 10.0;
+            player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
+            player.vz += (targetVz - player.vz) * Math.min(1, dt * accel);
+
+            const res = resolveCollision(player.x + player.vx * dt, player.y, player.z + player.vz * dt, 0.38);
+            player.x = res.x; player.z = res.z;
+            const targetY = getGroundY(player.x, player.z, player.y);
+            player.y += (targetY - player.y) * Math.min(1, dt * 12);
+
+            const actualSpeed = Math.hypot(player.vx, player.vz);
+            if (actualSpeed > 0.3) {
+                player.bobTime += dt * (player.running ? 13 : (player.crouching ? 6 : 9));
+                player.noise += ((player.running ? 0.95 : (player.crouching ? 0.12 : 0.36)) - player.noise) * Math.min(1, dt * 8);
+                sound.playerStepTimer -= dt;
+                if (sound.playerStepTimer <= 0) {
+                    sound.playerStepTimer = player.running ? 0.27 : (player.crouching ? 0.6 : 0.43);
+                    if (!player.crouching) {
+                        const surf = player.y < -1.6 ? 'stone' : (player.z < -10 ? 'grass' : 'wood');
+                        sound.playFootstep(player.running ? 0.24 : 0.11, surf);
+                        if (player.running && !isMpGranny) emitNoise(player.x, player.y, player.z, 11.5, false);
+                    }
+                }
+            } else { player.noise = Math.max(0, player.noise - dt * 1.8); }
+
+            const breath = Math.sin(t * 1.7) * 0.012;
+            const bob = actualSpeed > 0.3 ? Math.sin(player.bobTime) * (player.running ? 0.055 : 0.028) : 0;
+            camera.position.set(player.x, player.y + player.eyeHeight + bob + breath, player.z);
+            camera.rotation.order = 'YXZ'; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch; camera.rotation.z = 0;
+
+            sound.setOutdoor(player.z < -10 && player.y > -1.6);
+
+            if (!isMpGranny) {
+                for (const v of vases) {
+                    if (!v.broken && Math.abs(player.y - v.y) < 1.2 && Math.hypot(player.x - v.x, player.z - v.z) < 0.65) {
+                        v.broken = true; v.mesh.visible = false; sound.playVaseShatter();
+                        emitNoise(v.x, v.y, v.z, 18, true); showToast('Вы разбили вазу! Бегите!');
+                    }
+                }
+            }
+        } else {
+            player.noise = Math.max(0, player.noise - dt * 2.5);
+            camera.position.copy(player.hiddenIn.camPos);
+            camera.rotation.order = 'YXZ'; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch * 0.45; camera.rotation.z = 0;
+        }
+
+        const cfg = getDiff();
+        if (player.flashlightOn && player.battery > 0) {
+            player.battery = Math.max(0, player.battery - dt * 0.35);
+            flashlight.intensity = Math.random() > cfg.flashFlickerChance ? cfg.flashIntensity * 0.42 : cfg.flashIntensity;
+        } else flashlight.intensity = 0;
+
+        document.getElementById('roomText').textContent = getRoomName(player.x, player.y, player.z);
+        document.getElementById('crouchBadge').textContent = player.hiddenIn ? '👁 Спрятался' : (player.crouching ? '🧎 Присел' : '🧍 Стоя');
+        document.getElementById('flashBadge').classList.toggle('active', player.flashlightOn && player.battery > 0);
+        document.getElementById('hpBadge').textContent = `❤️ ${Math.round(player.hp)}%`;
+        document.getElementById('batBadge').textContent = `🔋 ${Math.round(player.battery)}%`;
+        const nb = document.getElementById('noiseBarFill');
+        nb.style.width = `${Math.round(player.noise * 100)}%`;
+        nb.style.background = player.noise > 0.6 ? '#e02828' : (player.noise > 0.25 ? '#e6a938' : '#6ab06e');
+        document.getElementById('noiseText').textContent = player.noise > 0.6 ? 'Шумно!' : (player.noise > 0.25 ? 'Шаги' : 'Тихо');
+
+        activeInteract = null;
+        if (player.hiddenIn) { promptEl.textContent = '[E] Выйти из укрытия'; promptEl.style.display = 'block'; crosshair.classList.add('hover'); }
+        else {
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const hits = raycaster.intersectObjects(interactables, true);
+            if (hits.length > 0 && hits[0].object.userData?.interactable) {
+                const it = hits[0].object.userData.interactable;
+                if (!(it.type === 'item' && it.picked)) {
+                    activeInteract = it;
+                    if (it.type === 'item') promptEl.textContent = `[E] Взять: ${it.name}`;
+                    else if (it.type === 'cellarHatch') {
+                        if (!cellarHatch.plankDone) promptEl.textContent = '[E] Люк в подвал (нужна Монтировка)';
+                        else if (!cellarHatch.padlockDone) promptEl.textContent = '[E] Люк в подвал (нужен Ключ от подвала)';
+                        else if (!cellarHatch.open && !cellarHatch.lubed) promptEl.textContent = '[E] Открыть люк (Маслёнка — бесшумно)';
+                        else promptEl.textContent = cellarHatch.open ? '[E] Закрыть люк' : '[E] Открыть люк';
+                    } else if (it.type === 'door') promptEl.textContent = it.lockedBy ? `[E] Заперто (${ITEM_DEFS[it.lockedBy].name})` : (it.open ? '[E] Закрыть дверь' : '[E] Открыть дверь');
+                    else if (it.type === 'drawer') promptEl.textContent = it.open ? `[E] Закрыть ${it.label}` : `[E] Открыть ${it.label}`;
+                    else if (it.type === 'safe') promptEl.textContent = it.unlocked ? `[E] ${it.open ? 'Закрыть' : 'Открыть'} сейф` : '[E] Сейф (нужен Ключ от сейфа)';
+                    else if (it.type === 'generator') promptEl.textContent = !exitDoor.panelDone ? '[E] Генератор (нужна Отвёртка)' : '[E] Генератор (Канистра + Предохранитель)';
+                    else if (it.type === 'hide') promptEl.textContent = `[E] Спрятаться (${it.name})`;
+                    else if (it.type === 'exit') promptEl.textContent = '[E] Выходная дверь';
+                    promptEl.style.display = 'block'; crosshair.classList.add('hover');
+                }
+            } else { promptEl.style.display = 'none'; crosshair.classList.remove('hover'); }
+        }
+
+        // Синхронизация мультиплеера
+        if (mp.active) {
+            const freezeBanner = document.getElementById('freezeBanner');
+            const noiseArrow = document.getElementById('noiseArrow');
+            if (mp.freezeTimer > 0) {
+                mp.freezeTimer = Math.max(0, mp.freezeTimer - dt);
+                freezeBanner.style.display = 'block';
+                freezeBanner.textContent = mp.role === 'granny' ? `Ожидание старта: ${Math.ceil(mp.freezeTimer)} сек.` : `Фора: Гренни выйдет через ${Math.ceil(mp.freezeTimer)} сек.`;
+            } else freezeBanner.style.display = 'none';
+
+            mp.syncTimer -= dt;
+            if (mp.syncTimer <= 0) { mp.syncTimer = 0.05; mpSend({ type: 'state', x: player.x, y: player.y, z: player.z, yaw: player.yaw, hidden: !!player.hiddenIn }); }
+
+            if (mp.role === 'granny') {
+                survivorMesh.visible = !mp.remoteState.hidden;
+                survivorMesh.position.set(mp.remoteState.x, mp.remoteState.y, mp.remoteState.z);
+                if (mp.highlightTimer > 0) {
+                    mp.highlightTimer -= dt; survivorMesh.userData.beacon.visible = true;
+                    const toTarget = new THREE.Vector3(mp.highlightPos.x - player.x, 0, mp.highlightPos.z - player.z);
+                    let diffAngle = Math.atan2(-toTarget.x, -toTarget.z) - player.yaw;
+                    while (diffAngle > Math.PI) diffAngle -= Math.PI * 2;
+                    while (diffAngle < -Math.PI) diffAngle += Math.PI * 2;
+                    if (Math.abs(diffAngle) > 0.45) {
+                        noiseArrow.style.display = 'block';
+                        noiseArrow.style.transform = `translate(-50%, -50%) translate(${Math.sin(-diffAngle) * 110}px, ${-Math.cos(diffAngle) * 110}px) rotate(${-diffAngle}rad)`;
+                    } else noiseArrow.style.display = 'none';
+                } else { survivorMesh.userData.beacon.visible = false; noiseArrow.style.display = 'none'; }
+                if (mp.attackCooldown > 0) mp.attackCooldown -= dt;
+                dangerFlash.style.boxShadow = 'inset 0 0 0 rgba(210, 12, 12, 0)';
+                return;
+            } else {
+                grannyMesh.visible = true; grannyMesh.position.set(mp.remoteState.x, mp.remoteState.y, mp.remoteState.z); grannyMesh.rotation.y = mp.remoteState.yaw || 0;
+                const dG = Math.hypot(player.x - mp.remoteState.x, player.z - mp.remoteState.z) + Math.abs(player.y - mp.remoteState.y) * 1.4;
+                const danger = Math.max(0, Math.min(1, 1 - (dG - 1.4) / cfg.detectDist));
+                dangerFlash.style.boxShadow = `inset 0 0 ${100 + danger * 100}px rgba(210, 12, 12, ${danger * 0.72})`;
+                if (danger > 0.24) { sound.heartTimer -= dt; if (sound.heartTimer <= 0) { sound.heartTimer = Math.max(0.28, (1.0 - danger * 0.58) / Math.max(0.8, cfg.heartMult)); sound.playHeartbeat(Math.min(1.0, danger * cfg.heartMult)); } }
+                return;
+            }
+        }
+
+        if (!cfg.hasGranny) { grannyMesh.visible = false; dangerFlash.style.boxShadow = 'inset 0 0 0 rgba(210, 12, 12, 0)'; return; }
+        grannyMesh.visible = true;
+
+        if (granny.sleepTimer > 0) { granny.sleepTimer -= dt; grannyMesh.rotation.z = Math.PI / 2; return; }
+        grannyMesh.rotation.z = 0;
+
+        if (granny.distractedCooldown > 0) granny.distractedCooldown -= dt;
+        const dist = Math.hypot(player.x - granny.x, player.z - granny.z) + Math.abs(player.y - granny.y) * 1.4;
+        const sameFloor = Math.abs(player.y - granny.y) < 1.35;
+        const seesPlayer = !player.hiddenIn && sameFloor && dist < cfg.detectDist && hasLineOfSight(granny.x, granny.y, granny.z, player.x, player.y, player.z);
+
+        if (seesPlayer && granny.distractedCooldown <= 0) {
+            if (granny.state !== 'chase') showToast('Бабушка вас заметила!');
+            granny.state = 'chase'; granny.target = new THREE.Vector3(player.x, player.y, player.z); granny.alertTimer = 5.0;
+        }
+
+        let goal = null, speed = cfg.patrolSpeed * 0.82;
+        if (granny.state === 'distracted' && granny.target) {
+            speed = Math.max(cfg.chaseSpeed * 0.92, cfg.investigateSpeed + 0.85);
+            if (Math.hypot(granny.target.x - granny.x, granny.target.z - granny.z) < 1.35 && sameFloor) {
+                granny.lookAroundTimer += dt; granny.rotY += Math.sin(t * 2.4) * dt * 1.6;
+                if (granny.lookAroundTimer >= cfg.lookAroundDur) { granny.state = 'patrol'; granny.target = null; granny.path = []; granny.lookAroundTimer = 0; granny.waitTimer = 0.9; }
+            } else { goal = granny.target; granny.alertTimer -= dt; if (granny.alertTimer <= 0) { granny.state = 'patrol'; granny.target = null; granny.path = []; } }
+        } else if (granny.state === 'chase') {
+            speed = cfg.chaseSpeed;
+            if (!player.hiddenIn) goal = new THREE.Vector3(player.x, player.y, player.z);
+            else { granny.alertTimer -= dt; goal = granny.target; if (granny.alertTimer <= 0) { granny.state = 'patrol'; granny.path = []; } }
+        } else if (granny.state === 'investigate' && granny.target) {
+            speed = Math.max(cfg.chaseSpeed * 0.85, cfg.investigateSpeed + 0.65);
+            goal = granny.target; granny.alertTimer -= dt;
+            if ((Math.hypot(goal.x - granny.x, goal.z - granny.z) < 1.35 && sameFloor) || granny.alertTimer <= 0) { granny.state = 'patrol'; granny.target = null; granny.path = []; granny.waitTimer = 1.4; }
+        } else {
+            if (granny.waitTimer > 0) granny.waitTimer -= dt;
+            else {
+                goal = waypoints[granny.patrolIdx];
+                if (Math.hypot(goal.x - granny.x, goal.z - granny.z) < 1.35 && Math.abs(goal.y - granny.y) < 1.0) { granny.patrolIdx = (granny.patrolIdx + 1) % waypoints.length; granny.path = []; granny.waitTimer = 1.2; }
+            }
+        }
+
+        if (goal) {
+            granny.repathTimer -= dt;
+            const hasClearPath = hasLineOfSight(granny.x, granny.y, granny.z, goal.x, goal.y, goal.z, 0.45);
+            if (hasClearPath && granny.stuckTimer < 0.15 && Math.hypot(goal.x - granny.x, goal.z - granny.z) < 5.0) granny.path = [goal];
+            else if (granny.repathTimer <= 0 || granny.path.length === 0) { granny.path = findNavPath(granny.x, granny.y, granny.z, goal.x, goal.y, goal.z); granny.repathTimer = granny.state === 'chase' ? 0.3 : 0.75; }
+
+            let stepTarget = granny.path[0] || goal;
+            if (granny.path.length > 1 && Math.hypot(stepTarget.x - granny.x, stepTarget.z - granny.z) < 0.7 && Math.abs(stepTarget.y - granny.y) < 1.1) { granny.path.shift(); stepTarget = granny.path[0] || goal; }
+
+            doors.forEach(d => { if (!d.lockedBy && !d.open && d.pos.distanceTo(new THREE.Vector3(granny.x, granny.y + 1, granny.z)) < 2.3) { d.open = true; d.col.active = false; sound.playDoorCreak(true); } });
+            if (!cellarHatch.open && cellarHatch.plankDone && cellarHatch.padlockDone && Math.hypot(granny.x - cellarHatch.x, granny.z - cellarHatch.z) < 2.3) { cellarHatch.open = true; cellarHatch.col.active = false; sound.playDoorCreak(true); }
+
+            let dx = stepTarget.x - granny.x, dz = stepTarget.z - granny.z;
+            let len = Math.hypot(dx, dz) || 1; let dirX = dx / len, dirZ = dz / len;
+            let res = resolveCollision(granny.x + dirX * speed * dt, granny.y, granny.z + dirZ * speed * dt, 0.42);
+            let moved = Math.hypot(res.x - granny.x, res.z - granny.z);
+
+            if (moved < speed * dt * 0.45) {
+                const baseAngle = Math.atan2(dirX, dirZ);
+                const offsets = [0.6, -0.6, 1.15, -1.15, 1.65, -1.65];
+                let bestRes = res, bestMoved = moved, bestDirX = dirX, bestDirZ = dirZ;
+                for (const off of offsets) {
+                    const tx = Math.sin(baseAngle + off), tz = Math.cos(baseAngle + off);
+                    const test = resolveCollision(granny.x + tx * speed * dt, granny.y, granny.z + tz * speed * dt, 0.42);
+                    const tm = Math.hypot(test.x - granny.x, test.z - granny.z);
+                    if (tm > bestMoved) { bestMoved = tm; bestRes = test; bestDirX = tx; bestDirZ = tz; }
+                }
+                res = bestRes; moved = bestMoved; dirX = bestDirX; dirZ = bestDirZ;
+            }
+
+            granny.x = res.x; granny.z = res.z;
+            granny.y += (getGroundY(granny.x, granny.z, granny.y) - granny.y) * Math.min(1, dt * 8);
+            granny.rotY = Math.atan2(dirX, dirZ);
+
+            if (moved < speed * dt * 0.25) {
+                granny.stuckTimer += dt;
+                if (granny.stuckTimer > 0.45) { granny.path = findNavPath(granny.x, granny.y, granny.z, goal.x, goal.y, goal.z); if (granny.path.length > 1) granny.path.shift(); granny.repathTimer = 0.6; granny.stuckTimer = 0; }
+            } else granny.stuckTimer = Math.max(0, granny.stuckTimer - dt * 2.5);
+
+            sound.grannyStepTimer -= dt;
+            if (sound.grannyStepTimer <= 0 && dist < 14) {
+                sound.grannyStepTimer = (granny.state === 'chase' || granny.state === 'distracted' || granny.state === 'investigate') ? 0.28 : 0.58;
+                sound.playFootstep(Math.max(0.05, (1 - dist / 14) * 0.28), granny.z < -10 ? 'grass' : 'wood');
+            }
+        }
+
+        grannyMesh.position.set(granny.x, granny.y + Math.abs(Math.sin(t * 6)) * 0.05, granny.z);
+        grannyMesh.rotation.y = granny.rotY;
+        grannyMesh.userData.armPivot.rotation.x = Math.sin(t * (granny.state === 'chase' ? 10 : 4.5)) * 0.35;
+        const eyeHex = granny.state === 'chase' ? 0xff2222 : (granny.state === 'distracted' ? 0xffaa33 : 0xffd9a0);
+        grannyMesh.userData.eyeL.material.color.setHex(eyeHex); grannyMesh.userData.eyeR.material.color.setHex(eyeHex);
+
+        const danger = Math.max(0, Math.min(1, 1 - (dist - 1.4) / cfg.detectDist));
+        dangerFlash.style.boxShadow = `inset 0 0 ${100 + danger * 100}px rgba(210, 12, 12, ${danger * 0.72})`;
+        if (danger > 0.24) { sound.heartTimer -= dt; if (sound.heartTimer <= 0) { sound.heartTimer = Math.max(0.28, (1.0 - danger * 0.58) / Math.max(0.8, cfg.heartMult)); sound.playHeartbeat(Math.min(1.0, danger * cfg.heartMult)); } }
+
+        if (!player.hiddenIn && dist < 1.15 && Math.abs(player.y - granny.y) < 1.2) triggerJumpscare();
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, clock.getDelta());
+        update(dt);
+        renderer.render(scene, camera);
+    }
+
+    // --- События ---
+    window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+    document.addEventListener('mousemove', e => {
+        if (state !== 'playing' || document.pointerLockElement !== renderer.domElement) return;
+        player.yaw -= e.movementX * 0.0022;
+        player.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, player.pitch - e.movementY * 0.0022));
+        camera.rotation.order = 'YXZ'; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch; camera.rotation.z = 0;
+    });
+    document.addEventListener('pointerlockchange', () => { if (state === 'playing' && document.pointerLockElement !== renderer.domElement) { state = 'paused'; pauseScreen.style.display = 'flex'; } });
+    window.addEventListener('keydown', e => {
+        keys[e.code] = true;
+        if (state === 'note' && (e.code === 'KeyE' || e.code === 'Escape')) { closeNote(); return; }
+        if (state === 'playing') {
+            if (e.code === 'Space') { e.preventDefault(); throwHeldItem(); }
+            else if (e.code === 'KeyF') { player.flashlightOn = !player.flashlightOn; sound.playFootstep(0.08, 'wood'); }
+            else if (e.code === 'KeyE') handleInteract();
+            else if (e.code === 'KeyG') dropHeldItem();
+        }
+    });
+    window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+    document.querySelectorAll('[data-diff]').forEach(btn => btn.addEventListener('click', () => { currentDiffKey = btn.dataset.diff; applyDifficultyVisuals(); }));
+    document.querySelectorAll('[data-mprole]').forEach(btn => btn.addEventListener('click', () => {
+        hostRolePref = btn.dataset.mprole;
+        document.querySelectorAll('[data-mprole]').forEach(b => b.classList.toggle('active', b.dataset.mprole === hostRolePref));
+    }));
+
+    document.getElementById('noteCloseBtn').addEventListener('click', closeNote);
+    document.getElementById('startBtn').addEventListener('click', startNewGame);
+    document.getElementById('replayBtn').addEventListener('click', startNewGame);
+    document.getElementById('pauseRestartBtn').addEventListener('click', startNewGame);
+    document.getElementById('resumeBtn').addEventListener('click', () => { sound.unlock(); pauseScreen.style.display = 'none'; state = 'playing'; if (renderer.domElement.requestPointerLock) renderer.domElement.requestPointerLock(); });
+
+    document.getElementById('mpCreateBtn').addEventListener('click', createMpLobby);
+    document.getElementById('mpJoinBtn').addEventListener('click', joinMpLobby);
+    document.getElementById('mpLeaveBtn').addEventListener('click', leaveMpRoom);
+    document.getElementById('mpStartBtn').addEventListener('click', startMpMatchAsHost);
+    document.getElementById('mpCodeDisplay').addEventListener('click', () => {
+        const txt = document.getElementById('mpCodeDisplay').textContent;
+        const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta); showToast(`Код ${txt} скопирован!`);
+    });
+    document.querySelectorAll('[data-mpdiff]').forEach(btn => btn.addEventListener('click', () => {
+        if (!mp.isHost) return;
+        currentDiffKey = btn.dataset.mpdiff; applyDifficultyVisuals(); mpSend({ type: 'lobby_sync', diff: currentDiffKey });
+    }));
+    renderer.domElement.addEventListener('mousedown', e => {
+        if (e.button !== 0 || state !== 'playing' || !mp.active || mp.role !== 'granny') return;
+        if (mp.freezeTimer > 0 || mp.attackCooldown > 0) return;
+        mp.attackCooldown = 0.85; sound.playFootstep(0.3, 'wood');
+        if (!mp.remoteState.hidden) {
+            const dist = Math.hypot(player.x - mp.remoteState.x, player.z - mp.remoteState.z);
+            if (dist < 2.25 && Math.abs(player.y - mp.remoteState.y) < 1.3) { mpSend({ type: 'caught' }); triggerMpCaught(); }
+        }
+    });
+
+    applyDifficultyVisuals();
+    window.onload = () => animate();
+})();
+</script>
+</body>
+</html>
