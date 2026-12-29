@@ -8,7 +8,6 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <style>
         :root {
             --bg: #040406;
@@ -707,9 +706,9 @@
         <div id="diffDesc" class="diff-desc">Сбалансированный режим: стандартный слух и скорость Бабушки, 5 дней.</div>
         <button id="startBtn" class="btn">Начать игру</button>
 
-        <!-- Лобби мультиплеера (P2P без VPN) -->
+        <!-- Лобби мультиплеера (WebSocket без VPN) -->
         <div class="mp-box" id="mpBox">
-            <div class="mp-title">Мультиплеер 1 vs 1 (P2P • Без VPN)</div>
+            <div class="mp-title">Мультиплеер 1 vs 1 (WebSocket • Без VPN)</div>
             <div class="mp-row" id="mpJoinControls">
                 <button type="button" class="mp-btn" id="mpCreateBtn">Создать лобби</button>
                 <input type="text" class="mp-input" id="mpCodeInput" maxlength="6" placeholder="КОД">
@@ -772,6 +771,83 @@
 
 <script>
 (() => {
+    // Базовая высота второго этажа (используется и в состоянии мультиплеера, и в геометрии)
+    const FLOOR2_Y = 3.5;
+
+    // Основные переменные состояния и сложности (должны быть определены до слушателей событий)
+    let state = 'menu';
+    let day = 1;
+    let MAX_DAYS = 5;
+    let currentDiffKey = 'normal';
+    let hostRolePref = 'random';
+
+    const DIFFICULTIES = {
+        practice:  { label: 'Практика',   desc: 'Без Бабушки: спокойно изучите дом, подвал и двор.', hasGranny: false, maxDays: 5, patrolSpeed: 2.0, investigateSpeed: 2.5, chaseSpeed: 3.0, hearingMult: 0.0, detectDist: 0,  lookAroundDur: 2.0, fogDensity: 0.045, flashIntensity: 3.2, flashFlickerChance: 0.995, heartMult: 0.5 },
+        easy:      { label: 'Лёгкий',     desc: 'Медленная Бабушка, слабый слух, светлый туман.',    hasGranny: true,  maxDays: 5, patrolSpeed: 1.9, investigateSpeed: 2.3, chaseSpeed: 3.0, hearingMult: 0.75, detectDist: 7.0, lookAroundDur: 2.5, fogDensity: 0.055, flashIntensity: 3.0, flashFlickerChance: 0.99,  heartMult: 0.8 },
+        normal:    { label: 'Нормальный', desc: 'Сбалансированный режим: стандартный слух и скорость Бабушки, 5 дней.', hasGranny: true, maxDays: 5, patrolSpeed: 2.15, investigateSpeed: 2.7, chaseSpeed: 3.6, hearingMult: 1.0, detectDist: 8.5, lookAroundDur: 3.5, fogDensity: 0.068, flashIntensity: 2.8, flashFlickerChance: 0.985, heartMult: 1.0 },
+        hard:      { label: 'Сложный',    desc: 'Быстрая Бабушка и чуткий слух.',                    hasGranny: true,  maxDays: 5, patrolSpeed: 2.45, investigateSpeed: 3.1, chaseSpeed: 4.1, hearingMult: 1.25, detectDist: 10.0, lookAroundDur: 4.5, fogDensity: 0.078, flashIntensity: 2.5, flashFlickerChance: 0.975, heartMult: 1.2 },
+        extreme:   { label: 'Эксперт',    desc: 'Очень быстрая Бабушка и густой туман.',             hasGranny: true,  maxDays: 5, patrolSpeed: 2.75, investigateSpeed: 3.5, chaseSpeed: 4.55, hearingMult: 1.5, detectDist: 11.5, lookAroundDur: 5.0, fogDensity: 0.09,  flashIntensity: 2.2, flashFlickerChance: 0.96,  heartMult: 1.35 },
+        nightmare: { label: 'Кошмар',     desc: 'Максимальная скорость, почти нулевая видимость и 3 дня.', hasGranny: true, maxDays: 3, patrolSpeed: 3.05, investigateSpeed: 3.85, chaseSpeed: 4.95, hearingMult: 1.8, detectDist: 13.0, lookAroundDur: 6.0, fogDensity: 0.105, flashIntensity: 1.9, flashFlickerChance: 0.94,  heartMult: 1.5 }
+    };
+
+    function getDiff() {
+        return DIFFICULTIES[currentDiffKey] || DIFFICULTIES.normal;
+    }
+
+    function applyDifficultyVisuals() {
+        const cfg = getDiff();
+        const badge = document.getElementById('diffBadge');
+        if (badge) badge.textContent = cfg.label;
+        const desc = document.getElementById('diffDesc');
+        if (desc) desc.textContent = cfg.desc;
+        document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b.dataset.diff === currentDiffKey));
+        document.querySelectorAll('[data-mpdiff]').forEach(b => b.classList.toggle('active', b.dataset.mpdiff === currentDiffKey));
+        if (typeof scene !== 'undefined' && scene && scene.fog) scene.fog.density = cfg.fogDensity;
+    }
+
+    // Инициализация Three.js сцены, камеры и рендерера до создания объектов мультиплеера
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05060b);
+    scene.fog = new THREE.FogExp2(0x07080e, 0.068);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 80);
+    camera.rotation.order = 'YXZ';
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const ambient = new THREE.AmbientLight(0x454958, 0.55);
+    scene.add(ambient);
+
+    const moonLight = new THREE.DirectionalLight(0x88a4d4, 0.42);
+    moonLight.position.set(-14, 24, -22);
+    scene.add(moonLight);
+
+    const flashlight = new THREE.SpotLight(0xfff1d6, 2.8, 22, Math.PI / 5.0, 0.52, 1.3);
+    flashlight.castShadow = true;
+    flashlight.shadow.mapSize.set(512, 512);
+    const flashTarget = new THREE.Object3D();
+    flashlight.target = flashTarget;
+    camera.add(flashlight);
+    flashlight.position.set(0.18, -0.14, 0);
+    flashTarget.position.set(0, -0.04, -5);
+    camera.add(flashTarget);
+
+    const heldGroup = new THREE.Group();
+    heldGroup.position.set(0.34, -0.28, -0.52);
+    camera.add(heldGroup);
+    scene.add(camera);
+
+    // =========================================================================
+    // БАЗОВЫЕ КОНСТАНТЫ, СОСТОЯНИЕ ИГРОКА, ЗВУКА И МИРА (перенесено из granny_3d (3)_4.html)
+    // =========================================================================
+    const BASEMENT_Y = -3.4;
+    const WALL_H = 3.2;
+    const MAP_BOUNDS = { minX: -17.2, maxX: 17.2, minZ: -33.2, maxZ: 10.6 };
+
     // =========================================================================
     // 1. ПРОЦЕДУРНЫЙ ЗВУКОВОЙ ДВИЖОК (Web Audio API)
     // =========================================================================
@@ -786,7 +862,6 @@
             this.grannyStepTimer = 0;
             this.heartTimer = 0;
         }
-
         unlock() {
             try {
                 if (!this.ctx) {
@@ -801,24 +876,18 @@
                 if (!this.droneStarted && this.ctx) this.startAmbience();
             } catch (_) {}
         }
-
         startAmbience() {
             this.droneStarted = true;
             const now = this.ctx.currentTime;
             this.indoorGain = this.ctx.createGain();
             this.indoorGain.gain.setValueAtTime(0.08, now);
             const lp = this.ctx.createBiquadFilter();
-            lp.type = 'lowpass';
-            lp.frequency.value = 120;
-            const o1 = this.ctx.createOscillator();
-            const o2 = this.ctx.createOscillator();
+            lp.type = 'lowpass'; lp.frequency.value = 120;
+            const o1 = this.ctx.createOscillator(), o2 = this.ctx.createOscillator();
             o1.type = 'sawtooth'; o1.frequency.value = 41;
             o2.type = 'triangle'; o2.frequency.value = 61.7;
-            o1.connect(lp); o2.connect(lp);
-            lp.connect(this.indoorGain);
-            this.indoorGain.connect(this.master);
+            o1.connect(lp); o2.connect(lp); lp.connect(this.indoorGain); this.indoorGain.connect(this.master);
             o1.start(); o2.start();
-
             this.outdoorGain = this.ctx.createGain();
             this.outdoorGain.gain.setValueAtTime(0.0, now);
             const bufLen = this.ctx.sampleRate * 2;
@@ -829,18 +898,15 @@
             noise.buffer = buf; noise.loop = true;
             const bp = this.ctx.createBiquadFilter();
             bp.type = 'bandpass'; bp.frequency.value = 320; bp.Q.value = 2.2;
-            noise.connect(bp); bp.connect(this.outdoorGain);
-            this.outdoorGain.connect(this.master);
+            noise.connect(bp); bp.connect(this.outdoorGain); this.outdoorGain.connect(this.master);
             noise.start();
         }
-
         setOutdoor(isOut) {
             if (!this.ctx || !this.indoorGain || !this.outdoorGain) return;
             const t = this.ctx.currentTime;
             this.indoorGain.gain.setTargetAtTime(isOut ? 0.025 : 0.085, t, 0.35);
             this.outdoorGain.gain.setTargetAtTime(isOut ? 0.095 : 0.008, t, 0.35);
         }
-
         playFootstep(vol = 0.16, surface = 'wood') {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
@@ -849,47 +915,32 @@
                 const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
                 const d = buf.getChannelData(0);
                 for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-                const src = this.ctx.createBufferSource();
-                src.buffer = buf;
-                const bp = this.ctx.createBiquadFilter();
-                bp.type = 'bandpass'; bp.frequency.value = 650;
+                const src = this.ctx.createBufferSource(); src.buffer = buf;
+                const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 650;
                 const g = this.ctx.createGain();
-                g.gain.setValueAtTime(vol * 0.9, now);
-                g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-                src.connect(bp); bp.connect(g); g.connect(this.master);
-                src.start(now);
+                g.gain.setValueAtTime(vol * 0.9, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+                src.connect(bp); bp.connect(g); g.connect(this.master); src.start(now);
             } else {
-                const osc = this.ctx.createOscillator();
-                const g = this.ctx.createGain();
+                const osc = this.ctx.createOscillator(); const g = this.ctx.createGain();
                 osc.type = 'triangle';
                 const p = 0.9 + Math.random() * 0.22;
                 osc.frequency.setValueAtTime((surface === 'stone' ? 150 : 115) * p, now);
                 osc.frequency.exponentialRampToValueAtTime(42 * p, now + 0.09);
-                g.gain.setValueAtTime(0.001, now);
-                g.gain.linearRampToValueAtTime(vol, now + 0.01);
-                g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-                osc.connect(g); g.connect(this.master);
-                osc.start(now); osc.stop(now + 0.11);
+                g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(vol, now + 0.01); g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                osc.connect(g); g.connect(this.master); osc.start(now); osc.stop(now + 0.11);
             }
         }
-
         playDoorCreak(open = true) {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
-            const osc = this.ctx.createOscillator();
-            const bp = this.ctx.createBiquadFilter();
-            const g = this.ctx.createGain();
+            const osc = this.ctx.createOscillator(), bp = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
             osc.type = 'sawtooth';
             osc.frequency.setValueAtTime(open ? 190 : 125, now);
             osc.frequency.linearRampToValueAtTime(open ? 90 : 215, now + 0.36);
             bp.type = 'bandpass'; bp.frequency.value = 340; bp.Q.value = 5.5;
-            g.gain.setValueAtTime(0.001, now);
-            g.gain.linearRampToValueAtTime(0.22, now + 0.05);
-            g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-            osc.connect(bp); bp.connect(g); g.connect(this.master);
-            osc.start(now); osc.stop(now + 0.4);
+            g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.22, now + 0.05); g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+            osc.connect(bp); bp.connect(g); g.connect(this.master); osc.start(now); osc.stop(now + 0.4);
         }
-
         playDrawerSlide() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
@@ -897,46 +948,30 @@
             const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
             const d = buf.getChannelData(0);
             for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
-            const src = this.ctx.createBufferSource();
-            src.buffer = buf;
-            const lp = this.ctx.createBiquadFilter();
-            lp.type = 'lowpass'; lp.frequency.value = 480;
+            const src = this.ctx.createBufferSource(); src.buffer = buf;
+            const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 480;
             const g = this.ctx.createGain();
-            g.gain.setValueAtTime(0.18, now);
-            g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-            src.connect(lp); lp.connect(g); g.connect(this.master);
-            src.start(now);
+            g.gain.setValueAtTime(0.18, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            src.connect(lp); lp.connect(g); g.connect(this.master); src.start(now);
         }
-
         playKeyJingle() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
             [1100, 1480, 1760].forEach((f, i) => {
-                const osc = this.ctx.createOscillator();
-                const g = this.ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(f, now + i * 0.045);
-                g.gain.setValueAtTime(0.12, now + i * 0.045);
-                g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.16);
-                osc.connect(g); g.connect(this.master);
-                osc.start(now + i * 0.045); osc.stop(now + i * 0.045 + 0.18);
+                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+                osc.type = 'sine'; osc.frequency.setValueAtTime(f, now + i * 0.045);
+                g.gain.setValueAtTime(0.12, now + i * 0.045); g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.16);
+                osc.connect(g); g.connect(this.master); osc.start(now + i * 0.045); osc.stop(now + i * 0.045 + 0.18);
             });
         }
-
         playSafeClunk() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
-            const osc = this.ctx.createOscillator();
-            const g = this.ctx.createGain();
-            osc.type = 'square';
-            osc.frequency.setValueAtTime(140, now);
-            osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
-            g.gain.setValueAtTime(0.28, now);
-            g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-            osc.connect(g); g.connect(this.master);
-            osc.start(now); osc.stop(now + 0.24);
+            const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+            osc.type = 'square'; osc.frequency.setValueAtTime(140, now); osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+            g.gain.setValueAtTime(0.28, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.connect(g); g.connect(this.master); osc.start(now); osc.stop(now + 0.24);
         }
-
         playVaseShatter() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
@@ -944,67 +979,43 @@
             const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
             const d = buf.getChannelData(0);
             for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
-            const src = this.ctx.createBufferSource();
-            src.buffer = buf;
-            const hp = this.ctx.createBiquadFilter();
-            hp.type = 'highpass'; hp.frequency.value = 1100;
+            const src = this.ctx.createBufferSource(); src.buffer = buf;
+            const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1100;
             const g = this.ctx.createGain();
-            g.gain.setValueAtTime(0.4, now);
-            g.gain.exponentialRampToValueAtTime(0.005, now + 0.45);
-            src.connect(hp); hp.connect(g); g.connect(this.master);
-            src.start(now);
+            g.gain.setValueAtTime(0.4, now); g.gain.exponentialRampToValueAtTime(0.005, now + 0.45);
+            src.connect(hp); hp.connect(g); g.connect(this.master); src.start(now);
         }
-
         playDrop() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
-            const osc = this.ctx.createOscillator();
-            const g = this.ctx.createGain();
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(240, now);
-            osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
-            g.gain.setValueAtTime(0.36, now);
-            g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-            osc.connect(g); g.connect(this.master);
-            osc.start(now); osc.stop(now + 0.2);
+            const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+            osc.type = 'triangle'; osc.frequency.setValueAtTime(240, now); osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+            g.gain.setValueAtTime(0.36, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            osc.connect(g); g.connect(this.master); osc.start(now); osc.stop(now + 0.2);
         }
-
         playHeartbeat(intensity = 0.6) {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
             const thump = (off, f, v) => {
-                const osc = this.ctx.createOscillator();
-                const g = this.ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(f, now + off);
-                osc.frequency.exponentialRampToValueAtTime(28, now + off + 0.14);
-                g.gain.setValueAtTime(0.001, now + off);
-                g.gain.linearRampToValueAtTime(v * intensity, now + off + 0.02);
-                g.gain.exponentialRampToValueAtTime(0.001, now + off + 0.16);
-                osc.connect(g); g.connect(this.master);
-                osc.start(now + off); osc.stop(now + off + 0.18);
+                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+                osc.type = 'sine'; osc.frequency.setValueAtTime(f, now + off); osc.frequency.exponentialRampToValueAtTime(28, now + off + 0.14);
+                g.gain.setValueAtTime(0.001, now + off); g.gain.linearRampToValueAtTime(v * intensity, now + off + 0.02); g.gain.exponentialRampToValueAtTime(0.001, now + off + 0.16);
+                osc.connect(g); g.connect(this.master); osc.start(now + off); osc.stop(now + off + 0.18);
             };
-            thump(0, 68, 0.36);
-            thump(0.16, 54, 0.25);
+            thump(0, 68, 0.36); thump(0.16, 54, 0.25);
         }
-
         playJumpscare() {
             if (!this.ctx) return;
             const now = this.ctx.currentTime;
             [165, 248, 520, 960].forEach((f, i) => {
-                const osc = this.ctx.createOscillator();
-                const g = this.ctx.createGain();
+                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
                 osc.type = i % 2 === 0 ? 'sawtooth' : 'square';
-                osc.frequency.setValueAtTime(f, now);
-                osc.frequency.exponentialRampToValueAtTime(f * 0.58, now + 0.95);
-                g.gain.setValueAtTime(0.25, now);
-                g.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
-                osc.connect(g); g.connect(this.master);
-                osc.start(now); osc.stop(now + 1.05);
+                osc.frequency.setValueAtTime(f, now); osc.frequency.exponentialRampToValueAtTime(f * 0.58, now + 0.95);
+                g.gain.setValueAtTime(0.25, now); g.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+                osc.connect(g); g.connect(this.master); osc.start(now); osc.stop(now + 1.05);
             });
         }
     }
-
     const sound = new SoundEngine();
 
     // =========================================================================
@@ -1028,33 +1039,23 @@
             g.fillStyle = '#1b110b'; g.fillRect(0, y + 30, s, 2);
         }
     }, 6, 5);
-
     const tileFloorTex = makeTex(256, (g, s) => {
-        for (let y = 0; y < 4; y++) {
-            for (let x = 0; x < 4; x++) {
-                g.fillStyle = (x + y) % 2 === 0 ? '#4e4b45' : '#2f2d2a';
-                g.fillRect(x * 64, y * 64, 62, 62);
-            }
+        for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+            g.fillStyle = (x + y) % 2 === 0 ? '#4e4b45' : '#2f2d2a';
+            g.fillRect(x * 64, y * 64, 62, 62);
         }
     }, 4, 4);
-
     const stoneTex = makeTex(256, (g, s) => {
         g.fillStyle = '#252629'; g.fillRect(0, 0, s, s);
-        for (let y = 0; y < s; y += 64) {
-            for (let x = 0; x < s; x += 64) {
-                g.fillStyle = ((x + y) / 64) % 2 === 0 ? '#313338' : '#292b2f';
-                g.fillRect(x + 2, y + 2, 60, 60);
-            }
+        for (let y = 0; y < s; y += 64) for (let x = 0; x < s; x += 64) {
+            g.fillStyle = ((x + y) / 64) % 2 === 0 ? '#313338' : '#292b2f';
+            g.fillRect(x + 2, y + 2, 60, 60);
         }
     }, 6, 5);
-
     const wallpaperTex = makeTex(256, (g, s) => {
         g.fillStyle = '#3e372f'; g.fillRect(0, 0, s, s);
-        for (let x = 0; x < s; x += 32) {
-            g.fillStyle = 'rgba(255,245,220,0.035)'; g.fillRect(x, 0, 10, s);
-        }
+        for (let x = 0; x < s; x += 32) { g.fillStyle = 'rgba(255,245,220,0.035)'; g.fillRect(x, 0, 10, s); }
     }, 1, 1);
-
     const brickTex = makeTex(256, (g, s) => {
         g.fillStyle = '#2b2421'; g.fillRect(0, 0, s, s);
         for (let row = 0; row < 8; row++) {
@@ -1065,7 +1066,6 @@
             }
         }
     }, 2, 1);
-
     const grassTex = makeTex(256, (g, s) => {
         g.fillStyle = '#1b2618'; g.fillRect(0, 0, s, s);
         for (let i = 0; i < 220; i++) {
@@ -1073,7 +1073,6 @@
             g.fillRect(Math.random() * s, Math.random() * s, 4, 8 + Math.random() * 10);
         }
     }, 14, 14);
-
     const rustMetalTex = makeTex(128, (g, s) => {
         g.fillStyle = '#33363a'; g.fillRect(0, 0, s, s);
         for (let i = 0; i < 40; i++) {
@@ -1093,51 +1092,7 @@
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x7cb89e, transparent: true, opacity: 0.24, roughness: 0.15 });
 
     // =========================================================================
-    // 3. THREE.JS СЦЕНА И СВЕТ
-    // =========================================================================
-    const BASEMENT_Y = -3.4;
-    const FLOOR2_Y = 3.5;
-    const WALL_H = 3.2;
-    const MAP_BOUNDS = { minX: -17.2, maxX: 17.2, minZ: -33.2, maxZ: 10.6 };
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05060b);
-    scene.fog = new THREE.FogExp2(0x07080e, 0.055);
-
-    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 110);
-    camera.rotation.order = 'YXZ';
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    document.body.appendChild(renderer.domElement);
-
-    const ambient = new THREE.AmbientLight(0x454958, 0.52);
-    scene.add(ambient);
-
-    const moonLight = new THREE.DirectionalLight(0x88a4d4, 0.45);
-    moonLight.position.set(-16, 28, -26);
-    scene.add(moonLight);
-
-    const flashlight = new THREE.SpotLight(0xfff1d6, 2.8, 24, Math.PI / 5.0, 0.52, 1.3);
-    flashlight.castShadow = true;
-    flashlight.shadow.mapSize.set(512, 512);
-    const flashTarget = new THREE.Object3D();
-    flashlight.target = flashTarget;
-    camera.add(flashlight);
-    flashlight.position.set(0.18, -0.14, 0);
-    flashTarget.position.set(0, -0.04, -5);
-    camera.add(flashTarget);
-
-    const heldGroup = new THREE.Group();
-    heldGroup.position.set(0.34, -0.28, -0.52);
-    camera.add(heldGroup);
-    scene.add(camera);
-
-    // =========================================================================
-    // 4. ГЕОМЕТРИЯ: ПОДВАЛ, 1 ЭТАЖ, 2 ЭТАЖ, ДВОР, САРАЙ И ТЕПЛИЦА
+    // 3. ГЕОМЕТРИЯ: ПОДВАЛ, 1 ЭТАЖ, 2 ЭТАЖ, ДВОР, САРАЙ И ТЕПЛИЦА
     // =========================================================================
     const colliders = [];
     const interactables = [];
@@ -1152,15 +1107,9 @@
     function addBox(x, y, z, w, h, d, mat, collide = true) {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
         mesh.position.set(x, y, z);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = true; mesh.receiveShadow = true;
         scene.add(mesh);
-        const col = {
-            minX: x - w / 2, maxX: x + w / 2,
-            minZ: z - d / 2, maxZ: z + d / 2,
-            minY: y - h / 2, maxY: y + h / 2,
-            active: true
-        };
+        const col = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, minY: y - h / 2, maxY: y + h / 2, active: true };
         if (collide) colliders.push(col);
         return { mesh, col };
     }
@@ -1175,19 +1124,14 @@
 
     function addBulb(x, y, z, color = 0xffbd70, intensity = 0.56) {
         const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6), ironMat);
-        cord.position.set(x, y + 0.28, z);
-        scene.add(cord);
+        cord.position.set(x, y + 0.28, z); scene.add(cord);
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), new THREE.MeshBasicMaterial({ color }));
-        bulb.position.set(x, y, z);
-        scene.add(bulb);
+        bulb.position.set(x, y, z); scene.add(bulb);
         const light = new THREE.PointLight(color, intensity, 10.5, 1.65);
-        light.position.set(x, y - 0.12, z);
-        light.castShadow = false;
-        scene.add(light);
+        light.position.set(x, y - 0.12, z); light.castShadow = false; scene.add(light);
         bulbs.push({ light, base: intensity, phase: Math.random() * Math.PI * 2 });
     }
 
-    // Пол 1 этажа с вырезом под люк в подвал
     const floor1Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.92 });
     addBox(-10.85, -0.06, 0, 2.9, 0.12, 20.6, floor1Mat, false);
     addBox(3.7, -0.06, 0, 21.6, 0.12, 20.6, floor1Mat, false);
@@ -1200,16 +1144,10 @@
     addBox(-8.5, BASEMENT_Y / 2, 7.98, 2.06, Math.abs(BASEMENT_Y), 0.16, brickMat, false);
 
     const kTile = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 11.2), new THREE.MeshStandardMaterial({ map: tileFloorTex, roughness: 0.65 }));
-    kTile.rotation.x = -Math.PI / 2;
-    kTile.position.set(8, 0.014, -4.5);
-    scene.add(kTile);
+    kTile.rotation.x = -Math.PI / 2; kTile.position.set(8, 0.014, -4.5); scene.add(kTile);
 
-    // Подвал
     const bFloor = new THREE.Mesh(new THREE.PlaneGeometry(20.6, 16.6), new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.95 }));
-    bFloor.rotation.x = -Math.PI / 2;
-    bFloor.position.set(0, BASEMENT_Y, 0);
-    bFloor.receiveShadow = true;
-    scene.add(bFloor);
+    bFloor.rotation.x = -Math.PI / 2; bFloor.position.set(0, BASEMENT_Y, 0); bFloor.receiveShadow = true; scene.add(bFloor);
 
     addWall(0, -8.1, 20.8, 0.45, BASEMENT_Y, 3.4, brickMat);
     addWall(0, 8.1, 20.8, 0.45, BASEMENT_Y, 3.4, brickMat);
@@ -1217,7 +1155,6 @@
     addWall(10.1, 0, 0.45, 16.6, BASEMENT_Y, 3.4, brickMat);
     addWall(0, 0, 0.35, 9.5, BASEMENT_Y, 3.4, brickMat);
 
-    // Пол 2 этажа
     const floor2Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.92 });
     addBox(-6.9, FLOOR2_Y - 0.16, 0, 10.8, 0.34, 20.6, floor2Mat, false);
     addBox(6.9, FLOOR2_Y - 0.16, 0, 10.8, 0.34, 20.6, floor2Mat, false);
@@ -1225,11 +1162,8 @@
     addBox(0, FLOOR2_Y - 0.16, -7.8, 3.4, 0.34, 4.9, floor2Mat, false);
 
     const ceil2 = new THREE.Mesh(new THREE.PlaneGeometry(24.8, 20.8), ceilMat);
-    ceil2.rotation.x = Math.PI / 2;
-    ceil2.position.y = FLOOR2_Y + WALL_H;
-    scene.add(ceil2);
+    ceil2.rotation.x = Math.PI / 2; ceil2.position.y = FLOOR2_Y + WALL_H; scene.add(ceil2);
 
-    // Внешние стены дома
     addWall(-7.1, -10, 10.2, 0.45, 0, WALL_H, brickMat);
     addWall(6.1, -10, 12.2, 0.45, 0, WALL_H, brickMat);
     addWall(0, -10, 24.8, 0.45, FLOOR2_Y, WALL_H, brickMat);
@@ -1240,7 +1174,6 @@
     addWall(-12, 0, 0.45, 20.6, FLOOR2_Y, WALL_H, brickMat);
     addWall(12, 0, 0.45, 20.6, FLOOR2_Y, WALL_H, brickMat);
 
-    // Перегородки 1 этажа
     addWall(-3, -7.0, 0.32, 6.0, 0);
     addWall(-3, 4.0, 0.32, 12.0, 0);
     addWall(4, -7.95, 0.32, 4.1, 0);
@@ -1249,7 +1182,6 @@
     addWall(4, 2.85, 0.32, 3.7, 0);
     addWall(4, 8.1, 0.32, 3.8, 0);
 
-    // Перегородки 2 этажа
     addWall(-3, -6.75, 0.32, 6.5, FLOOR2_Y);
     addWall(-3, 4.0, 0.32, 12.0, FLOOR2_Y);
     addWall(3, -7.55, 0.32, 4.9, FLOOR2_Y);
@@ -1258,7 +1190,6 @@
     addWall(3, 4.45, 0.32, 4.9, FLOOR2_Y);
     addWall(3, 9.2, 0.32, 1.6, FLOOR2_Y);
 
-    // Центральная лестница
     const STAIR_STEPS = 14;
     for (let i = 0; i < STAIR_STEPS; i++) {
         const t = i / (STAIR_STEPS - 1);
@@ -1269,7 +1200,6 @@
     addBox(-1.55, FLOOR2_Y / 2 + 0.45, -3.5, 0.08, 0.9, 3.6, woodDarkMat, false);
     addBox(1.55, FLOOR2_Y / 2 + 0.45, -3.5, 0.08, 0.9, 3.6, woodDarkMat, false);
 
-    // Лестница в подвал
     const CELLAR_STEPS = 12;
     for (let i = 0; i < CELLAR_STEPS; i++) {
         const t = i / (CELLAR_STEPS - 1);
@@ -1278,7 +1208,6 @@
         addBox(-8.5, sy, sz, 1.75, Math.abs(BASEMENT_Y) / CELLAR_STEPS, 0.36, woodDarkMat, false);
     }
 
-    // Люк в подвал
     const cellarHatch = {
         x: -8.5, y: 0.04, z: 5.55,
         plankDone: false, padlockDone: false, lubed: false, open: false,
@@ -1287,28 +1216,16 @@
     const hatchPivot = new THREE.Group();
     hatchPivot.position.set(cellarHatch.x, cellarHatch.y, cellarHatch.z - 0.95);
     const hatchMesh = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.14, 1.9), ironMat);
-    hatchMesh.position.set(0, 0, 0.95);
-    hatchMesh.castShadow = true; hatchMesh.receiveShadow = true;
+    hatchMesh.position.set(0, 0, 0.95); hatchMesh.castShadow = true; hatchMesh.receiveShadow = true;
     hatchPivot.add(hatchMesh);
-
     const plankMesh = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.08, 0.24), woodDarkMat);
-    plankMesh.position.set(0, 0.11, 0.95);
-    hatchPivot.add(plankMesh);
-
+    plankMesh.position.set(0, 0.11, 0.95); hatchPivot.add(plankMesh);
     const lockMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.24), new THREE.MeshStandardMaterial({ color: 0xffb347, metalness: 0.8 }));
-    lockMesh.position.set(0.62, 0.13, 1.45);
-    hatchPivot.add(lockMesh);
+    lockMesh.position.set(0.62, 0.13, 1.45); hatchPivot.add(lockMesh);
     scene.add(hatchPivot);
 
-    cellarHatch.pivot = hatchPivot;
-    cellarHatch.mesh = hatchMesh;
-    cellarHatch.plankMesh = plankMesh;
-    cellarHatch.lockMesh = lockMesh;
-    cellarHatch.col = {
-        minX: cellarHatch.x - 1.0, maxX: cellarHatch.x + 1.0,
-        minZ: cellarHatch.z - 1.1, maxZ: cellarHatch.z + 1.1,
-        minY: -0.2, maxY: 0.3, active: true
-    };
+    cellarHatch.pivot = hatchPivot; cellarHatch.mesh = hatchMesh; cellarHatch.plankMesh = plankMesh; cellarHatch.lockMesh = lockMesh;
+    cellarHatch.col = { minX: cellarHatch.x - 1.0, maxX: cellarHatch.x + 1.0, minZ: cellarHatch.z - 1.1, maxZ: cellarHatch.z + 1.1, minY: -0.2, maxY: 0.3, active: true };
     colliders.push(cellarHatch.col);
     hatchMesh.userData = { interactable: { type: 'cellarHatch' } };
     interactables.push(hatchMesh);
@@ -1332,12 +1249,8 @@
         return 0;
     }
 
-    // Двор, сарай, теплица, колодец и деревья
     const grass = new THREE.Mesh(new THREE.PlaneGeometry(38, 28), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1.0 }));
-    grass.rotation.x = -Math.PI / 2;
-    grass.position.set(0, -0.02, -21.5);
-    grass.receiveShadow = true;
-    scene.add(grass);
+    grass.rotation.x = -Math.PI / 2; grass.position.set(0, -0.02, -21.5); grass.receiveShadow = true; scene.add(grass);
 
     addBox(0, 1.5, -33.6, 35.6, 3.0, 0.55, woodDarkMat, true);
     addBox(-17.6, 1.5, -11.5, 0.55, 3.0, 44.6, woodDarkMat, true);
@@ -1347,11 +1260,9 @@
     const pathMat = new THREE.MeshStandardMaterial({ color: 0x525252, roughness: 0.95 });
     for (let i = 0; i < 8; i++) {
         const stone = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.1), pathMat);
-        stone.position.set(Math.sin(i) * 0.4, 0.02, -11.5 - i * 2.1);
-        scene.add(stone);
+        stone.position.set(Math.sin(i) * 0.4, 0.02, -11.5 - i * 2.1); scene.add(stone);
     }
 
-    // Сарай
     addBox(9.5, 1.5, -25.1, 5.4, 3.0, 0.35, woodDarkMat, true);
     addBox(6.9, 1.5, -22.5, 0.35, 3.0, 5.5, woodDarkMat, true);
     addBox(12.1, 1.5, -22.5, 0.35, 3.0, 5.5, woodDarkMat, true);
@@ -1359,7 +1270,6 @@
     addBox(11.3, 1.5, -19.9, 1.4, 3.0, 0.35, woodDarkMat, true);
     addBox(9.5, 3.05, -22.5, 5.8, 0.25, 5.9, ironMat, false);
 
-    // Теплица
     addBox(-9.8, 1.4, -26.3, 5.8, 2.8, 0.25, glassMat, true);
     addBox(-7.0, 1.4, -23.5, 0.25, 2.8, 5.8, glassMat, true);
     addBox(-12.6, 1.4, -23.5, 0.25, 2.8, 5.8, glassMat, true);
@@ -1368,34 +1278,23 @@
     addBox(-9.8, 2.85, -23.5, 6.0, 0.16, 6.0, glassMat, false);
 
     const well = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.0, 1.0, 10), brickMat);
-    well.position.set(0.0, 0.5, -22.0);
-    scene.add(well);
+    well.position.set(0.0, 0.5, -22.0); scene.add(well);
     colliders.push({ minX: -1.0, maxX: 1.0, minZ: -23.0, maxZ: -21.0, minY: 0, maxY: 2, active: true });
 
     function addTree(x, z) {
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 4.4, 7), woodDarkMat);
-        trunk.position.set(x, 2.2, z);
-        scene.add(trunk);
+        trunk.position.set(x, 2.2, z); scene.add(trunk);
         colliders.push({ minX: x - 0.38, maxX: x + 0.38, minZ: z - 0.38, maxZ: z + 0.38, minY: 0, maxY: 4, active: true });
     }
-    addTree(-14.5, -15.5);
-    addTree(-3.5, -30.2);
-    addTree(14.8, -14.8);
-    addTree(14.5, -29.8);
+    addTree(-14.5, -15.5); addTree(-3.5, -30.2); addTree(14.8, -14.8); addTree(14.5, -29.8);
 
-    addBulb(0, 2.65, 2.0);
-    addBulb(-7.5, 2.65, 2.0);
-    addBulb(8.0, 2.65, -4.5);
-    addBulb(8.0, 2.65, 5.5);
-    addBulb(-7.5, FLOOR2_Y + 2.6, 0.0);
-    addBulb(7.5, FLOOR2_Y + 2.6, -4.0);
-    addBulb(7.5, FLOOR2_Y + 2.6, 6.0);
-    addBulb(-5.0, BASEMENT_Y + 2.7, -3.5, 0xff9a52, 0.45);
-    addBulb(5.0, BASEMENT_Y + 2.7, 3.5, 0xff9a52, 0.45);
+    addBulb(0, 2.65, 2.0); addBulb(-7.5, 2.65, 2.0); addBulb(8.0, 2.65, -4.5); addBulb(8.0, 2.65, 5.5);
+    addBulb(-7.5, FLOOR2_Y + 2.6, 0.0); addBulb(7.5, FLOOR2_Y + 2.6, -4.0); addBulb(7.5, FLOOR2_Y + 2.6, 6.0);
+    addBulb(-5.0, BASEMENT_Y + 2.7, -3.5, 0xff9a52, 0.45); addBulb(5.0, BASEMENT_Y + 2.7, 3.5, 0xff9a52, 0.45);
     addBulb(0, 2.6, -10.8, 0xa8c8ff, 0.65);
 
     // =========================================================================
-    // 5. ДВЕРИ, ШКАФЫ, СЕЙФ, ГЕНЕРАТОР И УКРЫТИЯ
+    // 4. ДВЕРИ, ШКАФЫ, СЕЙФ И ГЕНЕРАТОР
     // =========================================================================
     function addDoor(id, x, y, z, width, height, axis, hingeSide = -1, opts = {}) {
         const isX = axis === 'x';
@@ -1411,26 +1310,17 @@
 
         const frameGrp = new THREE.Group();
         frameGrp.position.set(x, y, z);
-
         const sideGeo = isX ? new THREE.BoxGeometry(jambThick, height, jambDepth) : new THREE.BoxGeometry(jambDepth, height, jambThick);
         const topGeo = isX ? new THREE.BoxGeometry(width + jambThick * 2, jambThick, jambDepth) : new THREE.BoxGeometry(jambDepth, jambThick, width + jambThick * 2);
-
-        const jambA = new THREE.Mesh(sideGeo, trimMat);
-        const jambB = new THREE.Mesh(sideGeo, trimMat);
-        const header = new THREE.Mesh(topGeo, trimMat);
+        const jambA = new THREE.Mesh(sideGeo, trimMat), jambB = new THREE.Mesh(sideGeo, trimMat), header = new THREE.Mesh(topGeo, trimMat);
         const halfSpan = width / 2 + jambThick / 2;
-        if (isX) {
-            jambA.position.set(-halfSpan, height / 2, 0); jambB.position.set(halfSpan, height / 2, 0); header.position.set(0, height + jambThick / 2, 0);
-        } else {
-            jambA.position.set(0, height / 2, -halfSpan); jambB.position.set(0, height / 2, halfSpan); header.position.set(0, height + jambThick / 2, 0);
-        }
+        if (isX) { jambA.position.set(-halfSpan, height / 2, 0); jambB.position.set(halfSpan, height / 2, 0); header.position.set(0, height + jambThick / 2, 0); }
+        else { jambA.position.set(0, height / 2, -halfSpan); jambB.position.set(0, height / 2, halfSpan); header.position.set(0, height + jambThick / 2, 0); }
         jambA.castShadow = jambB.castShadow = header.castShadow = true;
-        frameGrp.add(jambA, jambB, header);
-        scene.add(frameGrp);
+        frameGrp.add(jambA, jambB, header); scene.add(frameGrp);
 
         const pivot = new THREE.Group();
         pivot.position.set(isX ? x + sign * (width / 2) : x, y + leafBottomY, isX ? z : z + sign * (width / 2));
-
         const leafGeo = isX ? new THREE.BoxGeometry(width, leafHeight, leafThick) : new THREE.BoxGeometry(leafThick, leafHeight, width);
         const leafMat = lockedBy ? new THREE.MeshStandardMaterial({ color: 0x54231e, roughness: 0.76 }) : woodDoorMat;
         const mesh = new THREE.Mesh(leafGeo, leafMat);
@@ -1445,10 +1335,7 @@
         const knobB = knobF.clone();
         if (isX) { knobF.position.set(knobOffset, handleLocalY, leafThick / 2 + 0.04); knobB.position.set(knobOffset, handleLocalY, -(leafThick / 2 + 0.04)); }
         else { knobF.position.set(leafThick / 2 + 0.04, handleLocalY, knobOffset); knobB.position.set(-(leafThick / 2 + 0.04), handleLocalY, knobOffset); }
-        mesh.add(knobF, knobB);
-
-        pivot.add(mesh);
-        scene.add(pivot);
+        mesh.add(knobF, knobB); pivot.add(mesh); scene.add(pivot);
 
         const colPad = lockedBy ? 0.28 : 0.22;
         const col = isX
@@ -1456,14 +1343,8 @@
             : { minX: x - colPad, maxX: x + colPad, minZ: z - width / 2 - 0.06, maxZ: z + width / 2 + 0.06, minY: y - 0.1, maxY: y + height + 0.25, active: true };
         colliders.push(col);
 
-        const dObj = {
-            id, type: 'door', pivot, mesh, col, baseRot: 0,
-            openRot: swingDir * sign * (Math.PI / 2.02),
-            open: false, lockedBy, label, pos: new THREE.Vector3(x, y + height * 0.5, z)
-        };
-        doors.push(dObj);
-        mesh.userData = { interactable: dObj };
-        interactables.push(mesh);
+        const dObj = { id, type: 'door', pivot, mesh, col, baseRot: 0, openRot: swingDir * sign * (Math.PI / 2.02), open: false, lockedBy, label, pos: new THREE.Vector3(x, y + height * 0.5, z) };
+        doors.push(dObj); mesh.userData = { interactable: dObj }; interactables.push(mesh);
         return dObj;
     }
 
@@ -1477,14 +1358,9 @@
     addDoor('study_door', 3, FLOOR2_Y, -4.35, 1.5, 2.35, 'z', -1, { label: 'Дверь кабинета', swingDir: -1 });
     addDoor('secret_locked_door', 3, FLOOR2_Y, 7.65, 1.5, 2.35, 'z', -1, { label: 'Тайная комната (Заперта)', lockedBy: 'roomKey', swingDir: -1 });
 
-    const exitDoor = {
-        x: 0.2, z: 9.72,
-        boardsDone: false, chainsDone: false, padlockDone: false,
-        panelDone: false, fuelDone: false, fuseDone: false, masterDone: false
-    };
+    const exitDoor = { x: 0.2, z: 9.72, boardsDone: false, chainsDone: false, padlockDone: false, panelDone: false, fuelDone: false, fuseDone: false, masterDone: false };
     const exitMesh = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.55, 0.22), new THREE.MeshStandardMaterial({ color: 0x381914, roughness: 0.8 }));
-    exitMesh.position.set(exitDoor.x, 1.275, exitDoor.z);
-    scene.add(exitMesh);
+    exitMesh.position.set(exitDoor.x, 1.275, exitDoor.z); scene.add(exitMesh);
     exitDoor.boardMesh = addBox(exitDoor.x, 1.55, exitDoor.z - 0.14, 2.2, 0.24, 0.08, woodDarkMat, false).mesh;
     exitDoor.chainMesh = addBox(exitDoor.x, 1.28, exitDoor.z - 0.16, 1.8, 0.1, 0.1, ironMat, false).mesh;
     exitDoor.padlockMesh = addBox(exitDoor.x + 0.65, 1.15, exitDoor.z - 0.17, 0.28, 0.34, 0.12, ironMat, false).mesh;
@@ -1497,36 +1373,27 @@
     interactables.push(genMesh);
 
     const spawnSpots = [];
-
     function addDrawerCabinet(x, y, z, rotY, label, spotId, inLockedRoom = false, inCellar = false) {
-        const grp = new THREE.Group();
-        grp.position.set(x, y, z);
-        grp.rotation.y = rotY;
-
+        const grp = new THREE.Group(); grp.position.set(x, y, z); grp.rotation.y = rotY;
         const cBottom = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.48, 0.65), woodDarkMat); cBottom.position.set(0, 0.24, 0);
         const cTop = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 0.65), woodDarkMat); cTop.position.set(0, 0.83, 0);
         const cLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.65), woodDarkMat); cLeft.position.set(-0.52, 0.62, 0);
         const cRight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.65), woodDarkMat); cRight.position.set(0.52, 0.62, 0);
         const cBack = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.28, 0.04), woodDarkMat); cBack.position.set(0, 0.62, -0.305);
         grp.add(cBottom, cTop, cLeft, cRight, cBack);
-
-        const drawer = new THREE.Group();
-        drawer.position.set(0, 0.62, 0.05);
+        const drawer = new THREE.Group(); drawer.position.set(0, 0.62, 0.05);
         const dMat = new THREE.MeshStandardMaterial({ color: 0x563822, roughness: 0.85 });
         const dBottom = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.03, 0.56), dMat); dBottom.position.set(0, -0.115, 0);
         const dFront = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.03), dMat); dFront.position.set(0, 0, 0.265);
         const dBack = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.26, 0.03), dMat); dBack.position.set(0, 0, -0.265);
         const dLeft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.26, 0.56), dMat); dLeft.position.set(-0.465, 0, 0);
         const dRight = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.26, 0.56), dMat); dRight.position.set(0.465, 0, 0);
-        const handle = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.7 })); handle.position.set(0, 0, 0.31);
-        drawer.add(dBottom, dFront, dBack, dLeft, dRight, handle);
-        grp.add(drawer);
-        scene.add(grp);
-
+        const handle = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.7 }));
+        handle.position.set(0, 0, 0.31);
+        drawer.add(dBottom, dFront, dBack, dLeft, dRight, handle); grp.add(drawer); scene.add(grp);
         const dObj = { type: 'drawer', drawer, open: false, label, itemObj: null };
         drawers.push(dObj);
         [dBottom, dFront, dBack, dLeft, dRight, handle].forEach(p => { p.userData = { interactable: dObj }; interactables.push(p); });
-
         const itemWorld = new THREE.Vector3(0, 0.65, 0.05).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY).add(new THREE.Vector3(x, y, z));
         spawnSpots.push({ id: spotId, pos: itemWorld, drawerObj: dObj, inSafe: false, inLockedRoom, inCellar });
     }
@@ -1547,10 +1414,7 @@
     spawnSpots.push({ id: 'secret_room', pos: new THREE.Vector3(8.5, FLOOR2_Y + 0.95, 6.2), inSafe: false, inLockedRoom: true, inCellar: false });
     spawnSpots.push({ id: 'cellar_bench', pos: new THREE.Vector3(4.5, BASEMENT_Y + 0.95, -5.2), inSafe: false, inLockedRoom: false, inCellar: true });
 
-    // Сейф
-    const safeGrp = new THREE.Group();
-    safeGrp.position.set(10.8, FLOOR2_Y + 0.65, -2.5);
-    safeGrp.rotation.y = -Math.PI / 2;
+    const safeGrp = new THREE.Group(); safeGrp.position.set(10.8, FLOOR2_Y + 0.65, -2.5); safeGrp.rotation.y = -Math.PI / 2;
     const tW = 0.07, sW = 1.1, sH = 1.3, sD = 0.9;
     const sBot = new THREE.Mesh(new THREE.BoxGeometry(sW, tW, sD), ironMat); sBot.position.y = -sH / 2 + tW / 2;
     const sTop = new THREE.Mesh(new THREE.BoxGeometry(sW, tW, sD), ironMat); sTop.position.y = sH / 2 - tW / 2;
@@ -1559,36 +1423,25 @@
     const sRight = new THREE.Mesh(new THREE.BoxGeometry(tW, sH, sD), ironMat); sRight.position.x = sW / 2 - tW / 2;
     safeGrp.add(sBot, sTop, sBack, sLeft, sRight);
     const safeLight = new THREE.PointLight(0xffe0b2, 0.75, 2.4); safeLight.position.set(0, 0.12, 0.05); safeGrp.add(safeLight);
-
-    const safeDoorPivot = new THREE.Group();
-    safeDoorPivot.position.set(-0.52, 0, 0.46);
+    const safeDoorPivot = new THREE.Group(); safeDoorPivot.position.set(-0.52, 0, 0.46);
     const safeDoorMesh = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.24, 0.1), new THREE.MeshStandardMaterial({ color: 0x26292e, metalness: 0.85, roughness: 0.4 }));
     safeDoorMesh.position.set(0.52, 0, 0);
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8 }));
     dial.rotation.x = Math.PI / 2; dial.position.set(0.75, 0, 0.07);
-    safeDoorMesh.add(dial);
-    safeDoorPivot.add(safeDoorMesh);
-    safeGrp.add(safeDoorPivot);
-    scene.add(safeGrp);
-
+    safeDoorMesh.add(dial); safeDoorPivot.add(safeDoorMesh); safeGrp.add(safeDoorPivot); scene.add(safeGrp);
     const safeObj = { type: 'safe', pivot: safeDoorPivot, open: false, unlocked: false, itemObj: null };
-    safeDoorMesh.userData = { interactable: safeObj };
-    interactables.push(safeDoorMesh);
+    safeDoorMesh.userData = { interactable: safeObj }; interactables.push(safeDoorMesh);
     spawnSpots.push({ id: 'safe_inside', pos: new THREE.Vector3(10.75, FLOOR2_Y + 0.55, -2.5), inSafe: true, inLockedRoom: false, inCellar: false });
 
     addBox(-7.5, 0.45, 1.8, 2.4, 0.9, 1.25, woodDarkMat, true);
     addBox(-11.2, 0.9, 1.2, 1.1, 1.8, 2.4, brickMat, true);
-    const fireGlow = new THREE.PointLight(0xff6b2b, 1.2, 6.5, 1.6);
-    fireGlow.position.set(-10.2, 0.55, 1.2);
-    scene.add(fireGlow);
+    const fireGlow = new THREE.PointLight(0xff6b2b, 1.2, 6.5, 1.6); fireGlow.position.set(-10.2, 0.55, 1.2); scene.add(fireGlow);
 
     function addBedHide(x, y, z) {
         const frame = addBox(x, y + 0.55, z, 1.8, 0.24, 2.5, woodDarkMat, false).mesh;
         addBox(x, y + 0.78, z, 1.65, 0.22, 2.35, new THREE.MeshStandardMaterial({ color: 0x6b2828, roughness: 0.95 }), false);
         const spot = { type: 'hide', hideKind: 'bed', name: 'под кроватью', camPos: new THREE.Vector3(x, y + 0.36, z), exitPos: new THREE.Vector3(x + 1.6, y, z) };
-        hidingSpots.push(spot);
-        frame.userData = { interactable: spot };
-        interactables.push(frame);
+        hidingSpots.push(spot); frame.userData = { interactable: spot }; interactables.push(frame);
     }
     addBedHide(-10.4, FLOOR2_Y, -7.8);
 
@@ -1597,85 +1450,70 @@
         box.rotation.y = rotY;
         const out = new THREE.Vector3(0, 0, 1.35).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
         const spot = { type: 'hide', hideKind: 'wardrobe', name: 'в шкафу', camPos: new THREE.Vector3(x, y + 1.35, z), exitPos: new THREE.Vector3(x + out.x, y, z + out.z) };
-        hidingSpots.push(spot);
-        box.userData = { interactable: spot };
-        interactables.push(box);
+        hidingSpots.push(spot); box.userData = { interactable: spot }; interactables.push(box);
     }
-    addWardrobeHide(-11.1, 0, 7.2, Math.PI / 2);
-    addWardrobeHide(-11.1, FLOOR2_Y, 6.2, Math.PI / 2);
+    addWardrobeHide(-11.1, 0, 7.2, Math.PI / 2); addWardrobeHide(-11.1, FLOOR2_Y, 6.2, Math.PI / 2);
 
     function addVase(x, y, z) {
         const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.44, 10), new THREE.MeshStandardMaterial({ color: 0xb0967b, roughness: 0.42 }));
-        mesh.position.set(x, y + 0.22, z);
-        scene.add(mesh);
-        vases.push({ mesh, x, y, z, broken: false });
+        mesh.position.set(x, y + 0.22, z); scene.add(mesh); vases.push({ mesh, x, y, z, broken: false });
     }
-    addVase(-1.8, 0, 3.2);
-    addVase(-6.2, 0, 6.5);
-    addVase(5.5, 0, -2.5);
-    addVase(-6.0, FLOOR2_Y, 2.2);
+    addVase(-1.8, 0, 3.2); addVase(-6.2, 0, 6.5); addVase(5.5, 0, -2.5); addVase(-6.0, FLOOR2_Y, 2.2);
 
     // =========================================================================
-    // 6. ПРЕДМЕТЫ И РАНДОМНЫЙ СПАВН
+    // 5. ПРЕДМЕТЫ И РАНДОМНЫЙ СПАВН
     // =========================================================================
     const ITEM_DEFS = {
-        roomKey:    { name: 'Ключ от комнаты', icon: '🔑', color: 0xc0c8d4, kind: 'key' },
-        safeKey:    { name: 'Ключ от сейфа',   icon: '🗝️', color: 0x7cb8ff, kind: 'key' },
-        cellarKey:  { name: 'Ключ от подвала', icon: '🔒', color: 0xfbbf24, kind: 'key' },
-        padlockKey: { name: 'Ключ от замка',   icon: '🔐', color: 0xffb347, kind: 'key' },
-        masterKey:  { name: 'Главный ключ',    icon: '👑', color: 0xffd166, kind: 'key' },
-        crowbar:    { name: 'Монтировка',      icon: '🪝', color: 0xb91c1c, kind: 'tool' },
-        hammer:     { name: 'Молоток',         icon: '🔨', color: 0xd69f5c, kind: 'tool' },
-        boltCutters:{ name: 'Кусачки',         icon: '✂️', color: 0xe05252, kind: 'tool' },
-        screwdriver:{ name: 'Отвёртка',        icon: '🪛', color: 0x60a5fa, kind: 'tool' },
-        oilCan:     { name: 'Маслёнка',        icon: '🛢️', color: 0xa3e635, kind: 'tool' },
-        fuelCan:    { name: 'Канистра',        icon: '⛽', color: 0xc93838, kind: 'tool' },
-        fuse:       { name: 'Предохранитель',  icon: '⚡', color: 0x67e8f9, kind: 'tool' },
-        battery:    { name: 'Батарейка',       icon: '🔋', color: 0x4ade80, kind: 'consumable' },
-        medkit:     { name: 'Аптечка',         icon: '🩹', color: 0xf472b6, kind: 'consumable' },
-        sedative:   { name: 'Снотворное',      icon: '💊', color: 0xc084fc, kind: 'consumable' },
-        lure:       { name: 'Жестянка-приманка', icon: '🥫', color: 0xd4d4d8, kind: 'lure' },
-        note1:      { name: 'Записка (Подвал)', icon: '📜', color: 0xfde68a, kind: 'note', title: 'Записка у люка', body: 'Люк в подвал в гостиной заколочен и заперт. Нужны монтировка, ключ от подвала и маслёнка для тихого открытия.' },
-        note2:      { name: 'Записка (Генератор)', icon: '📜', color: 0xfde68a, kind: 'note', title: 'Пометка бабушки', body: 'В подвале стоит генератор: открутите крышку отвёрткой, залейте бензин и вставьте предохранитель. Бросок на Space отвлечёт меня.' }
+        roomKey:     { name: 'Ключ от комнаты',     icon: '🔑', color: 0xc0c8d4, kind: 'key' },
+        safeKey:     { name: 'Ключ от сейфа',       icon: '🗝️', color: 0x7cb8ff, kind: 'key' },
+        cellarKey:   { name: 'Ключ от подвала',     icon: '🔒', color: 0xfbbf24, kind: 'key' },
+        padlockKey:  { name: 'Ключ от замка',       icon: '🔐', color: 0xffb347, kind: 'key' },
+        masterKey:   { name: 'Главный ключ',        icon: '👑', color: 0xffd166, kind: 'key' },
+        crowbar:     { name: 'Монтировка',          icon: '🪝', color: 0xb91c1c, kind: 'tool' },
+        hammer:      { name: 'Молоток',             icon: '🔨', color: 0xd69f5c, kind: 'tool' },
+        boltCutters: { name: 'Кусачки',             icon: '✂️', color: 0xe05252, kind: 'tool' },
+        screwdriver: { name: 'Отвёртка',            icon: '🪛', color: 0x60a5fa, kind: 'tool' },
+        oilCan:      { name: 'Маслёнка',            icon: '🛢️', color: 0xa3e635, kind: 'tool' },
+        fuelCan:     { name: 'Канистра',            icon: '⛽', color: 0xc93838, kind: 'tool' },
+        fuse:        { name: 'Предохранитель',      icon: '⚡', color: 0x67e8f9, kind: 'tool' },
+        battery:     { name: 'Батарейка',           icon: '🔋', color: 0x4ade80, kind: 'consumable' },
+        medkit:      { name: 'Аптечка',             icon: '🩹', color: 0xf472b6, kind: 'consumable' },
+        sedative:    { name: 'Снотворное',          icon: '💊', color: 0xc084fc, kind: 'consumable' },
+        lure:        { name: 'Жестянка-приманка',   icon: '🥫', color: 0xd4d4d8, kind: 'lure' },
+        note1:       { name: 'Записка (Подвал)',    icon: '📜', color: 0xfde68a, kind: 'note', title: 'Записка у люка', body: 'Люк в подвал в гостиной заколочен и заперт. Нужны монтировка, ключ от подвала и маслёнка для тихого открытия.' },
+        note2:       { name: 'Записка (Генератор)', icon: '📜', color: 0xfde68a, kind: 'note', title: 'Пометка бабушки', body: 'В подвале стоит генератор: открутите крышку отвёрткой, залейте бензин и вставьте предохранитель. Бросок на Space отвлечёт меня.' }
     };
 
     function buildKeyModel(hexColor, ornate = false) {
         const g = new THREE.Group();
         const metal = new THREE.MeshStandardMaterial({ color: hexColor, emissive: hexColor, emissiveIntensity: 0.14, metalness: 0.88, roughness: 0.25 });
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(ornate ? 0.085 : 0.068, 0.015, 10, 20), metal);
-        ring.position.set(0, 0.11, 0);
-        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.22, 0.014), metal);
-        shaft.position.set(0, -0.075, 0);
-        g.add(ring, shaft);
-        return g;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(ornate ? 0.085 : 0.068, 0.015, 10, 20), metal); ring.position.set(0, 0.11, 0);
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.22, 0.014), metal); shaft.position.set(0, -0.075, 0);
+        g.add(ring, shaft); return g;
     }
 
     function createItemMesh(id) {
-        const def = ITEM_DEFS[id];
-        const grp = new THREE.Group();
+        const def = ITEM_DEFS[id]; const grp = new THREE.Group();
         if (id === 'hammer') {
             const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.36, 10), woodDarkMat);
-            const head = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.072, 0.19), steelMat); head.position.set(0, 0.18, 0.01);
-            grp.add(shaft, head);
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.072, 0.19), steelMat); head.position.set(0, 0.18, 0.01); grp.add(shaft, head);
         } else if (id === 'crowbar') {
             grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.56, 10), new THREE.MeshStandardMaterial({ color: 0x991b1b, metalness: 0.72 })));
         } else if (id === 'boltCutters') {
-            const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.36, 8), new THREE.MeshStandardMaterial({ color: 0xdc2626 })); armL.position.x = 0.04; armL.rotation.z = 0.14;
-            const armR = armL.clone(); armR.position.x = -0.04; armR.rotation.z = -0.14;
-            grp.add(armL, armR);
+            const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.017, 0.36, 8), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+            armL.position.x = 0.04; armL.rotation.z = 0.14;
+            const armR = armL.clone(); armR.position.x = -0.04; armR.rotation.z = -0.14; grp.add(armL, armR);
         } else if (id === 'screwdriver') {
             const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.15, 6), new THREE.MeshStandardMaterial({ color: 0x2563eb }));
-            const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.2, 8), steelMat); blade.position.y = 0.14;
-            grp.add(handle, blade);
+            const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.2, 8), steelMat); blade.position.y = 0.14; grp.add(handle, blade);
         } else if (id === 'oilCan') {
             const body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.14, 14), new THREE.MeshStandardMaterial({ color: 0x65a30d, metalness: 0.65 }));
-            const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.02, 0.2, 8), steelMat); spout.position.set(0.06, 0.11, 0); spout.rotation.z = -0.58;
-            grp.add(body, spout);
+            const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.02, 0.2, 8), steelMat); spout.position.set(0.06, 0.11, 0); spout.rotation.z = -0.58; grp.add(body, spout);
         } else if (id === 'fuelCan') {
             grp.add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.15), new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.45 })));
         } else if (id === 'fuse') {
-            const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.16, 12), new THREE.MeshStandardMaterial({ color: 0xcffafe, transparent: true, opacity: 0.7 })); glass.rotation.z = Math.PI / 2;
-            grp.add(glass);
+            const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.16, 12), new THREE.MeshStandardMaterial({ color: 0xcffafe, transparent: true, opacity: 0.7 }));
+            glass.rotation.z = Math.PI / 2; grp.add(glass);
         } else if (id === 'battery') {
             grp.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 12), new THREE.MeshStandardMaterial({ color: 0x16a34a })));
         } else if (id === 'medkit') {
@@ -1694,8 +1532,7 @@
 
     function spawnAllItemsRandomized() {
         itemMeshes.forEach(it => { if (it.mesh.parent) it.mesh.parent.remove(it.mesh); });
-        itemMeshes.length = 0;
-        thrownItems.length = 0;
+        itemMeshes.length = 0; thrownItems.length = 0;
         for (let i = interactables.length - 1; i >= 0; i--) {
             if (interactables[i].userData?.interactable?.type === 'item') interactables.splice(i, 1);
         }
@@ -1711,80 +1548,46 @@
             if (!spot) return;
             const mesh = createItemMesh(id);
             const it = { type: 'item', id, name: ITEM_DEFS[id].name, icon: ITEM_DEFS[id].icon, mesh, picked: false, spot };
-            if (spot.drawerObj) {
-                mesh.position.set(0, -0.02, 0);
-                spot.drawerObj.drawer.add(mesh);
-                spot.drawerObj.itemObj = it;
-            } else {
-                mesh.position.copy(spot.pos);
-                scene.add(mesh);
-            }
+            if (spot.drawerObj) { mesh.position.set(0, -0.02, 0); spot.drawerObj.drawer.add(mesh); spot.drawerObj.itemObj = it; }
+            else { mesh.position.copy(spot.pos); scene.add(mesh); }
             mesh.traverse(ch => { if (ch.isMesh) ch.userData = { interactable: it }; });
-            interactables.push(mesh);
-            itemMeshes.push(it);
+            interactables.push(mesh); itemMeshes.push(it);
             if (spot.inSafe) safeObj.itemObj = it;
         };
 
-        place('crowbar', openSpots[0]);
-        place('cellarKey', openSpots[1]);
-        place('oilCan', openSpots[2]);
-        place('roomKey', openSpots[3]);
-        place('safeKey', openSpots[4]);
-        place('hammer', openSpots[5]);
-        place('boltCutters', openSpots[6]);
-        place('screwdriver', openSpots[7]);
-        place('lure', openSpots[8]);
-        place('note1', openSpots[9]);
-
-        place('masterKey', safeSpot);
-        place('padlockKey', lockedSpots[0]);
-        place('note2', lockedSpots[1] || openSpots[0]);
-
-        place('fuelCan', cellarSpots[0]);
-        place('fuse', cellarSpots[1]);
-        place('battery', cellarSpots[2] || openSpots[10]);
-        place('medkit', openSpots[10]);
-        place('sedative', openSpots[11]);
+        place('crowbar', openSpots[0]); place('cellarKey', openSpots[1]); place('oilCan', openSpots[2]);
+        place('roomKey', openSpots[3]); place('safeKey', openSpots[4]); place('hammer', openSpots[5]);
+        place('boltCutters', openSpots[6]); place('screwdriver', openSpots[7]); place('lure', openSpots[8]);
+        place('note1', openSpots[9]); place('masterKey', safeSpot); place('padlockKey', lockedSpots[0]);
+        place('note2', lockedSpots[1] || openSpots[0]); place('fuelCan', cellarSpots[0]); place('fuse', cellarSpots[1]);
+        place('battery', cellarSpots[2] || openSpots[10]); place('medkit', openSpots[10]); place('sedative', openSpots[11]);
     }
 
     // =========================================================================
-    // 7. НАВИГАЦИОННЫЙ ГРАФ И ИИ БАБУШКИ
+    // 6. НАВИГАЦИОННЫЙ ГРАФ, МОДЕЛЬ ГРЕННИ И ИГРОК
     // =========================================================================
     function createGrannyModel() {
         const g = new THREE.Group();
         const dress = new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.95 });
         const skin = new THREE.MeshStandardMaterial({ color: 0xb5aaa0, roughness: 0.8 });
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 1.35, 10), dress);
-        body.position.y = 0.72; body.castShadow = true;
-        g.add(body);
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 12), skin);
-        head.position.set(0, 1.62, 0.06);
-        g.add(head);
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 1.35, 10), dress); body.position.y = 0.72; body.castShadow = true; g.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 12), skin); head.position.set(0, 1.62, 0.06); g.add(head);
         const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
         const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat); eyeL.position.set(-0.08, 1.64, 0.25);
-        const eyeR = eyeL.clone(); eyeR.position.x = 0.08;
-        g.add(eyeL, eyeR);
-
-        const armPivot = new THREE.Group();
-        armPivot.position.set(0.32, 1.28, 0);
+        const eyeR = eyeL.clone(); eyeR.position.x = 0.08; g.add(eyeL, eyeR);
+        const armPivot = new THREE.Group(); armPivot.position.set(0.32, 1.28, 0);
         const bat = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.03, 0.95, 8), woodDarkMat);
-        bat.position.set(0, -0.05, 0.52); bat.rotation.x = Math.PI / 2.2;
-        armPivot.add(bat);
-        g.add(armPivot);
-        g.userData = { armPivot, eyeL, eyeR };
-        return g;
+        bat.position.set(0, -0.05, 0.52); bat.rotation.x = Math.PI / 2.2; armPivot.add(bat); g.add(armPivot);
+        g.userData = { armPivot, eyeL, eyeR }; return g;
     }
-
-    const grannyMesh = createGrannyModel();
-    scene.add(grannyMesh);
+    const grannyMesh = createGrannyModel(); scene.add(grannyMesh);
 
     const waypoints = [
         new THREE.Vector3(7.5, 0, -4.5), new THREE.Vector3(-0.2, 0, 1.5), new THREE.Vector3(-7.0, 0, 4.0),
         new THREE.Vector3(0.0, 0, -15.5), new THREE.Vector3(9.5, 0, -22.5), new THREE.Vector3(-9.5, 0, -23.5),
-        new THREE.Vector3(-0.2, 0, -0.6), new THREE.Vector3(0.0, FLOOR2_Y, -6.5), new THREE.Vector3(-6.5, FLOOR2_Y, 0.0),
-        new THREE.Vector3(7.5, FLOOR2_Y, -3.5)
+        new THREE.Vector3(-0.2, 0, -0.6), new THREE.Vector3(0.0, FLOOR2_Y, -6.5),
+        new THREE.Vector3(-6.5, FLOOR2_Y, 0.0), new THREE.Vector3(7.5, FLOOR2_Y, -3.5)
     ];
-
     const NAV_NODES = [
         { id: 'f1_hall', x: 0.0, y: 0, z: 1.5 }, { id: 'f1_exit', x: 0.0, y: 0, z: 7.2 },
         { id: 'f1_living_d', x: -3.0, y: 0, z: -3.0 }, { id: 'f1_living', x: -5.8, y: 0, z: -3.0 },
@@ -1802,25 +1605,24 @@
         { id: 'shed_d', x: 9.65, y: 0, z: -19.9 }, { id: 'shed', x: 9.65, y: 0, z: -22.8 },
         { id: 'green_d', x: -8.9, y: 0, z: -20.7 }, { id: 'green', x: -9.6, y: 0, z: -23.8 }
     ];
-
     const NAV_EDGES = [
-        ['f1_hall', 'f1_exit'], ['f1_hall', 'f1_living_d'], ['f1_living_d', 'f1_living'], ['f1_living', 'f1_living_s'], ['f1_living_s', 'f1_hatch'],
-        ['f1_hall', 'f1_kitchen_d'], ['f1_kitchen_d', 'f1_kitchen'], ['f1_hall', 'f1_pantry_d'], ['f1_pantry_d', 'f1_pantry'],
-        ['f1_hall', 'f1_stair_bot'], ['f1_stair_bot', 'f1_yard_d'], ['f1_stair_bot', 'f2_stair_top'], ['f2_stair_top', 'f2_hall'],
-        ['f2_hall', 'f2_bed_d'], ['f2_bed_d', 'f2_bed'], ['f2_hall', 'f2_study_d'], ['f2_study_d', 'f2_study'],
-        ['f2_hall', 'f2_secret_d'], ['f2_secret_d', 'f2_secret'], ['f1_hatch', 'b_stair_top'], ['b_stair_top', 'b_center'],
-        ['b_center', 'b_gen'], ['b_center', 'b_east'], ['f1_yard_d', 'yard_mid'], ['yard_mid', 'yard_well'],
-        ['yard_mid', 'shed_d'], ['shed_d', 'shed'], ['yard_mid', 'green_d'], ['green_d', 'green']
+        ['f1_hall', 'f1_exit'], ['f1_hall', 'f1_living_d'], ['f1_living_d', 'f1_living'],
+        ['f1_living', 'f1_living_s'], ['f1_living_s', 'f1_hatch'], ['f1_hall', 'f1_kitchen_d'],
+        ['f1_kitchen_d', 'f1_kitchen'], ['f1_hall', 'f1_pantry_d'], ['f1_pantry_d', 'f1_pantry'],
+        ['f1_hall', 'f1_stair_bot'], ['f1_stair_bot', 'f1_yard_d'], ['f1_stair_bot', 'f2_stair_top'],
+        ['f2_stair_top', 'f2_hall'], ['f2_hall', 'f2_bed_d'], ['f2_bed_d', 'f2_bed'],
+        ['f2_hall', 'f2_study_d'], ['f2_study_d', 'f2_study'], ['f2_hall', 'f2_secret_d'],
+        ['f2_secret_d', 'f2_secret'], ['f1_hatch', 'b_stair_top'], ['b_stair_top', 'b_center'],
+        ['b_center', 'b_gen'], ['b_center', 'b_east'], ['f1_yard_d', 'yard_mid'],
+        ['yard_mid', 'yard_well'], ['yard_mid', 'shed_d'], ['shed_d', 'shed'],
+        ['yard_mid', 'green_d'], ['green_d', 'green']
     ];
-
     const DOOR_NODE_LOCKS = new Map([
         ['f1_pantry_d', 'pantry_locked_door'], ['f2_secret_d', 'secret_locked_door'], ['f1_yard_d', 'yard_door'],
         ['f1_living_d', 'living_door'], ['f1_kitchen_d', 'kitchen_door'], ['f2_bed_d', 'bedroom_door'],
         ['f2_study_d', 'study_door'], ['shed_d', 'shed_door'], ['green_d', 'greenhouse_door']
     ]);
-
-    const navAdj = new Map();
-    NAV_NODES.forEach(n => navAdj.set(n.id, []));
+    const navAdj = new Map(); NAV_NODES.forEach(n => navAdj.set(n.id, []));
     const navById = new Map(NAV_NODES.map(n => [n.id, n]));
     for (const [a, b] of NAV_EDGES) {
         const na = navById.get(a), nb = navById.get(b);
@@ -1828,14 +1630,12 @@
         const cost = Math.hypot(na.x - nb.x, na.z - nb.z) + Math.abs(na.y - nb.y) * 2.5;
         navAdj.get(a).push({ to: b, cost }); navAdj.get(b).push({ to: a, cost });
     }
-
     function isNodeBlockedByLockedDoor(nodeId) {
         const doorId = DOOR_NODE_LOCKS.get(nodeId);
         if (!doorId) return false;
         const d = doors.find(item => item.id === doorId);
         return !!(d && d.lockedBy);
     }
-
     function nearestNavNode(x, y, z, allowLocked = false) {
         let best = null, bestScore = Infinity;
         for (const n of NAV_NODES) {
@@ -1845,22 +1645,16 @@
         }
         return best || NAV_NODES[0];
     }
-
     function findNavPath(fromX, fromY, fromZ, toX, toY, toZ) {
         const start = nearestNavNode(fromX, fromY, fromZ, true);
         let goal = nearestNavNode(toX, toY, toZ, false);
         if (isNodeBlockedByLockedDoor(goal.id)) goal = nearestNavNode(toX, toY, toZ, true);
         if (start.id === goal.id) return [new THREE.Vector3(goal.x, goal.y, goal.z)];
-
         const dist = new Map(), prev = new Map(), visited = new Set();
-        NAV_NODES.forEach(n => dist.set(n.id, Infinity));
-        dist.set(start.id, 0);
-
+        NAV_NODES.forEach(n => dist.set(n.id, Infinity)); dist.set(start.id, 0);
         while (visited.size < NAV_NODES.length) {
             let curId = null, curBest = Infinity;
-            for (const n of NAV_NODES) {
-                if (!visited.has(n.id) && dist.get(n.id) < curBest) { curBest = dist.get(n.id); curId = n.id; }
-            }
+            for (const n of NAV_NODES) { if (!visited.has(n.id) && dist.get(n.id) < curBest) { curBest = dist.get(n.id); curId = n.id; } }
             if (!curId || curId === goal.id) break;
             visited.add(curId);
             for (const edge of navAdj.get(curId) || []) {
@@ -1869,31 +1663,24 @@
                 if (alt < dist.get(edge.to)) { dist.set(edge.to, alt); prev.set(edge.to, curId); }
             }
         }
-
-        const chain = [];
-        let trace = goal.id, guard = 0;
+        const chain = []; let trace = goal.id, guard = 0;
         while (trace && trace !== start.id && guard++ < NAV_NODES.length + 2) {
-            const n = navById.get(trace);
-            if (n) chain.push(new THREE.Vector3(n.x, n.y, n.z));
-            trace = prev.get(trace);
+            const n = navById.get(trace); if (n) chain.push(new THREE.Vector3(n.x, n.y, n.z)); trace = prev.get(trace);
         }
         chain.reverse();
         if (chain.length === 0) chain.push(new THREE.Vector3(goal.x, goal.y, goal.z));
         return chain;
     }
-
     function hasLineOfSight(ax, ay, az, bx, by, bz, pad = 0.0) {
         if (Math.abs(ay - by) > 1.35) return false;
         const origin = new THREE.Vector3(ax, ay + 1.45, az);
         const target = new THREE.Vector3(bx, by + 1.45, bz);
-        const dir = target.clone().sub(origin);
-        const maxDist = dir.length();
+        const dir = target.clone().sub(origin); const maxDist = dir.length();
         if (maxDist < 0.05) return true;
         dir.normalize();
         const wallBoxes = colliders.filter(c => c.active && (c.maxY - c.minY) > 1.8);
         for (const box of wallBoxes) {
-            const minX = box.minX - pad, maxX = box.maxX + pad;
-            const minZ = box.minZ - pad, maxZ = box.maxZ + pad;
+            const minX = box.minX - pad, maxX = box.maxX + pad, minZ = box.minZ - pad, maxZ = box.maxZ + pad;
             const tmin = (minX - origin.x) / (dir.x || 1e-6), tmax = (maxX - origin.x) / (dir.x || 1e-6);
             const t1 = Math.min(tmin, tmax), t2 = Math.max(tmin, tmax);
             const tzmin = (minZ - origin.z) / (dir.z || 1e-6), tzmax = (maxZ - origin.z) / (dir.z || 1e-6);
@@ -1904,6 +1691,13 @@
         return true;
     }
 
+    const player = {
+        x: -7.5, y: FLOOR2_Y, z: -4.5, vx: 0, vz: 0,
+        yaw: -Math.PI / 2, pitch: 0, eyeHeight: 1.58,
+        crouching: false, running: false, hiddenIn: null,
+        flashlightOn: true, battery: 100, hp: 100,
+        bobTime: 0, noise: 0, heldItem: null
+    };
     const granny = {
         x: 7.5, y: 0, z: -4.2, rotY: Math.PI,
         state: 'patrol', target: null, patrolIdx: 0,
@@ -1912,63 +1706,13 @@
     };
 
     // =========================================================================
-    // 8. ИГРОК, СЛОЖНОСТЬ И МУЛЬТИПЛЕЕР (P2P)
+    // 8.5. МУЛЬТИПЛЕЕР НА WEBSOCKET (РАБОТАЕТ БЕЗ VPN ПО ПОРТУ 443)
     // =========================================================================
-    const player = {
-        x: -7.5, y: FLOOR2_Y, z: -4.5, vx: 0, vz: 0,
-        yaw: -Math.PI / 2, pitch: 0, eyeHeight: 1.58,
-        crouching: false, running: false, hiddenIn: null,
-        flashlightOn: true, battery: 100, hp: 100,
-        bobTime: 0, noise: 0, heldItem: null
-    };
-
-    let state = 'menu';
-    let day = 1;
-    let MAX_DAYS = 5;
-    let currentDiffKey = 'normal';
-    let hostRolePref = 'random';
-
-    const DIFFICULTIES = {
-        practice:  { label: 'Практика',   desc: 'Свободный режим без Бабушки: яркий свет, слабый туман.', hasGranny: false, patrolSpeed: 0, chaseSpeed: 0, investigateSpeed: 0, hearingMult: 0, detectDist: 0, lookAroundDur: 3.5, maxDays: 5, ambientColor: 0x6b7082, ambientIntensity: 0.92, bgColor: 0x10131e, fogColor: 0x141824, fogDensity: 0.018, flashIntensity: 3.1, flashFlickerChance: 1.0, heartMult: 0 },
-        easy:      { label: 'Лёгкий',     desc: 'Медленная Бабушка, слабый слух, долгий осмотр при отвлечении (5 дней).', hasGranny: true, patrolSpeed: 1.65, chaseSpeed: 2.8, investigateSpeed: 2.2, hearingMult: 0.7, detectDist: 6.5, lookAroundDur: 5.0, maxDays: 5, ambientColor: 0x4b4f60, ambientIntensity: 0.6, bgColor: 0x06070d, fogColor: 0x080a11, fogDensity: 0.048, flashIntensity: 2.9, flashFlickerChance: 0.992, heartMult: 0.85 },
-        normal:    { label: 'Нормальный', desc: 'Сбалансированный режим: стандартный слух и скорость Бабушки, 5 дней.', hasGranny: true, patrolSpeed: 2.05, chaseSpeed: 3.55, investigateSpeed: 2.65, hearingMult: 1.0, detectDist: 8.5, lookAroundDur: 3.5, maxDays: 5, ambientColor: 0x454958, ambientIntensity: 0.52, bgColor: 0x05060b, fogColor: 0x07080e, fogDensity: 0.055, flashIntensity: 2.8, flashFlickerChance: 0.985, heartMult: 1.0 },
-        hard:      { label: 'Сложный',    desc: 'Бабушка быстрее и чутче слышит, темнее атмосфера и гуще туман (5 дней).', hasGranny: true, patrolSpeed: 2.45, chaseSpeed: 4.15, investigateSpeed: 3.1, hearingMult: 1.25, detectDist: 10.5, lookAroundDur: 3.2, maxDays: 5, ambientColor: 0x343744, ambientIntensity: 0.36, bgColor: 0x040408, fogColor: 0x05050a, fogDensity: 0.072, flashIntensity: 2.55, flashFlickerChance: 0.975, heartMult: 1.15 },
-        extreme:   { label: 'Эксперт',    desc: 'Очень опасная Бабушка, плотный туман и всего 4 дня на побег.', hasGranny: true, patrolSpeed: 2.85, chaseSpeed: 4.75, investigateSpeed: 3.5, hearingMult: 1.5, detectDist: 12.5, lookAroundDur: 3.0, maxDays: 4, ambientColor: 0x262833, ambientIntensity: 0.24, bgColor: 0x030306, fogColor: 0x040407, fogDensity: 0.095, flashIntensity: 2.25, flashFlickerChance: 0.96, heartMult: 1.3 },
-        nightmare: { label: 'Кошмар',     desc: 'Кровавый туман, мерцающий фонарик, беспощадная Бабушка и 3 дня.', hasGranny: true, patrolSpeed: 3.25, chaseSpeed: 5.3, investigateSpeed: 3.9, hearingMult: 1.85, detectDist: 14.5, lookAroundDur: 2.5, maxDays: 3, ambientColor: 0x2a1010, ambientIntensity: 0.16, bgColor: 0x100202, fogColor: 0x160303, fogDensity: 0.115, flashIntensity: 1.9, flashFlickerChance: 0.92, heartMult: 1.5 }
-    };
-
-    function getDiff() { return DIFFICULTIES[currentDiffKey] || DIFFICULTIES.normal; }
-
-    function applyDifficultyVisuals() {
-        const cfg = getDiff();
-        ambient.color.setHex(cfg.ambientColor);
-        ambient.intensity = cfg.ambientIntensity;
-        scene.background.setHex(cfg.bgColor);
-        scene.fog.color.setHex(cfg.fogColor);
-        scene.fog.density = cfg.fogDensity;
-        grannyMesh.visible = cfg.hasGranny;
-        document.getElementById('diffBadge').textContent = cfg.label;
-        document.getElementById('diffDesc').textContent = cfg.desc;
-        document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b.dataset.diff === currentDiffKey));
-        document.querySelectorAll('[data-mpdiff]').forEach(b => b.classList.toggle('active', b.dataset.mpdiff === currentDiffKey));
-    }
-
-    const MP_PREFIX = 'granny3d-p2p-';
-    const MP_SIGNAL_SERVERS = [
-        null, // дефолтный облачный PeerJS
-        { host: '0.peerjs.com', port: 443, path: '/', secure: true }
-    ];
-    const MP_RTC_CONFIG = {
-        iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' }
-        ]
-    };
+    // ЗАМЕНИТЕ URL ниже на адрес вашего задеплоенного relay_server.js (wss://...)
+    const MP_WS_URL = 'wss://granny3d-relay.onrender.com';
 
     let mp = {
-        active: false, isHost: false, roomCode: '', peer: null, conn: null,
-        signalIdx: 0,
+        active: false, isHost: false, roomCode: '', ws: null,
         role: 'survivor', remoteReady: false, syncTimer: 0, freezeTimer: 0,
         attackCooldown: 0, highlightTimer: 0, highlightPos: new THREE.Vector3(),
         remoteState: { x: -7.5, y: FLOOR2_Y, z: -4.5, yaw: 0, hidden: false }
@@ -1990,7 +1734,14 @@
     const survivorMesh = createSurvivorModel();
     scene.add(survivorMesh);
 
-    function mpSend(data) { try { if (mp.conn && mp.conn.open) mp.conn.send(data); } catch (_) {} }
+    function mpSend(data) {
+        try {
+            if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+                mp.ws.send(JSON.stringify({ type: 'relay', payload: data }));
+            }
+        } catch (_) {}
+    }
+
     function setMpStatus(text) { const el = document.getElementById('mpStatus'); if (el) el.textContent = text; }
     function genRoomCode() {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -2012,130 +1763,85 @@
     }
 
     function leaveMpRoom() {
-        if (mp.conn) { try { mp.conn.close(); } catch (_) {} mp.conn = null; }
-        if (mp.peer) { try { mp.peer.destroy(); } catch (_) {} mp.peer = null; }
+        if (mp.ws) { try { mp.ws.close(); } catch (_) {} mp.ws = null; }
         mp.active = false; mp.isHost = false; mp.remoteReady = false; mp.roomCode = ''; mp.role = 'survivor';
         resetMpLobbyUI();
         setMpStatus('Вы вышли из лобби.');
     }
 
-    function setupMpConnection(conn) {
-        mp.conn = conn;
-        conn.on('open', () => {
-            mp.active = true; mp.remoteReady = true;
-            document.getElementById('mpPlayersCount').textContent = '2 / 2';
-            if (mp.isHost) {
+    function connectWs(onOpen) {
+        if (mp.ws) { try { mp.ws.close(); } catch (_) {} mp.ws = null; }
+        const ws = new WebSocket(MP_WS_URL);
+        mp.ws = ws;
+        ws.onopen = () => onOpen(ws);
+        ws.onmessage = (ev) => {
+            let msg;
+            try { msg = JSON.parse(ev.data); } catch { return; }
+            if (msg.type === 'created') {
+                document.getElementById('mpJoinControls').style.display = 'none';
+                document.getElementById('mpLobbyInfo').style.display = 'block';
+                document.getElementById('mpCodeDisplay').textContent = msg.code;
+                document.getElementById('mpPlayersCount').textContent = '1 / 2';
+                setMpStatus(`Лобби создано! Сообщите код ${msg.code} второму игроку.`);
+            } else if (msg.type === 'joined') {
+                mp.active = true; mp.remoteReady = true;
+                document.getElementById('mpJoinControls').style.display = 'none';
+                document.getElementById('mpLobbyInfo').style.display = 'block';
+                document.getElementById('mpCodeDisplay').textContent = msg.code;
+                document.getElementById('mpPlayersCount').textContent = '2 / 2';
+                setMpStatus('Вы в лобби (2/2). Ожидаем, пока хост начнёт раунд...');
+            } else if (msg.type === 'peer_joined') {
+                mp.active = true; mp.remoteReady = true;
+                document.getElementById('mpPlayersCount').textContent = '2 / 2';
                 document.getElementById('mpDiffRow').style.display = 'flex';
                 document.getElementById('mpRoleRow').style.display = 'flex';
                 document.getElementById('mpStartBtn').style.display = 'inline-block';
                 setMpStatus('Игрок подключился (2/2)! Выберите роль и сложность.');
                 mpSend({ type: 'lobby_sync', diff: currentDiffKey });
-            } else {
-                setMpStatus('Вы в лобби (2/2). Ожидаем, пока хост начнёт раунд...');
+            } else if (msg.type === 'peer_left') {
+                showToast('Второй игрок отключился.');
+                leaveMpRoom();
+                if (state === 'playing' || state === 'paused' || state === 'dayIntro' || state === 'note') {
+                    state = 'menu';
+                    if (document.pointerLockElement) document.exitPointerLock();
+                    hud.style.display = 'none'; crosshair.style.display = 'none'; noteModal.style.display = 'none';
+                    startScreen.style.display = 'flex';
+                }
+            } else if (msg.type === 'error') {
+                setMpStatus(msg.message || 'Ошибка комнаты.');
+            } else if (msg.type === 'relay' && msg.payload) {
+                handleMpMessage(msg.payload);
             }
-        });
-        conn.on('data', msg => handleMpMessage(msg));
-        conn.on('close', () => {
-            showToast('Второй игрок отключился.');
-            leaveMpRoom();
-            if (state === 'playing' || state === 'paused' || state === 'dayIntro' || state === 'note') {
-                state = 'menu';
-                if (document.pointerLockElement) document.exitPointerLock();
-                hud.style.display = 'none'; crosshair.style.display = 'none'; noteModal.style.display = 'none';
-                startScreen.style.display = 'flex';
+        };
+        ws.onerror = () => setMpStatus('Не удалось подключиться к серверу ретранслятора.');
+        ws.onclose = () => {
+            if (mp.active) {
+                showToast('Соединение с сервером потеряно.');
+                leaveMpRoom();
             }
-        });
+        };
     }
 
     function createMpLobby() {
-        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
         leaveMpRoom();
         if (currentDiffKey === 'practice') currentDiffKey = 'normal';
         const code = genRoomCode();
-        mp.roomCode = code; mp.isHost = true; mp.signalIdx = 0;
-        const startPeer = (idx) => {
-            const srv = MP_SIGNAL_SERVERS[idx];
-            const opts = Object.assign({ debug: 0, config: MP_RTC_CONFIG }, srv || {});
-            setMpStatus(idx === 0 ? 'Создание комнаты...' : 'Пробую резервный сервер...');
-            const peer = new Peer(MP_PREFIX + code, opts);
-            mp.peer = peer;
-            peer.on('open', () => {
-                document.getElementById('mpJoinControls').style.display = 'none';
-                document.getElementById('mpLobbyInfo').style.display = 'block';
-                document.getElementById('mpCodeDisplay').textContent = code;
-                document.getElementById('mpPlayersCount').textContent = '1 / 2';
-                setMpStatus(`Лобби создано! Сообщите код ${code} второму игроку.`);
-            });
-            peer.on('connection', conn => {
-                if (mp.conn && mp.conn.open) { conn.close(); return; }
-                setupMpConnection(conn);
-            });
-            peer.on('error', err => {
-                if ((err?.type === 'network' || err?.type === 'server-error') && idx + 1 < MP_SIGNAL_SERVERS.length) {
-                    try { peer.destroy(); } catch (_) {}
-                    startPeer(idx + 1);
-                    return;
-                }
-                setMpStatus('Ошибка P2P: ' + (err?.type || 'не удалось создать') + ' (может потребоваться TURN/VPN)');
-            });
-        };
-        startPeer(0);
+        mp.roomCode = code; mp.isHost = true;
+        setMpStatus('Подключение к серверу...');
+        connectWs((ws) => ws.send(JSON.stringify({ type: 'create', code })));
     }
 
     function joinMpLobby() {
-        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
-        const raw = document.getElementById('mpCodeInput').value.trim().toUpperCase();
-        if (raw.length < 4) { setMpStatus('Введите корректный код комнаты.'); return; }
-        leaveMpRoom();
-        mp.roomCode = raw; mp.isHost = false; mp.signalIdx = 0;
-        const connectPeer = (idx) => {
-            const srv = MP_SIGNAL_SERVERS[idx];
-            const opts = Object.assign({ debug: 0, config: MP_RTC_CONFIG }, srv || {});
-            setMpStatus(`Подключение к ${raw}...`);
-            const peer = new Peer(opts);
-            mp.peer = peer;
-            peer.on('open', () => {
-                document.getElementById('mpJoinControls').style.display = 'none';
-                document.getElementById('mpLobbyInfo').style.display = 'block';
-                document.getElementById('mpCodeDisplay').textContent = raw;
-                document.getElementById('mpPlayersCount').textContent = '1 / 2';
-                const conn = peer.connect(MP_PREFIX + raw, { reliable: true });
-                setupMpConnection(conn);
-            });
-            peer.on('error', err => {
-                if ((err?.type === 'network' || err?.type === 'server-error') && idx + 1 < MP_SIGNAL_SERVERS.length) {
-                    try { peer.destroy(); } catch (_) {}
-                    connectPeer(idx + 1);
-                    return;
-                }
-                setMpStatus('Комната не найдена или недоступна.');
-            });
-        };
-        connectPeer(0);
-    }
-
-    function joinMpLobby() {
-        if (typeof Peer === 'undefined') { setMpStatus('PeerJS не загрузился.'); return; }
         const raw = document.getElementById('mpCodeInput').value.trim().toUpperCase();
         if (raw.length < 4) { setMpStatus('Введите корректный код комнаты.'); return; }
         leaveMpRoom();
         mp.roomCode = raw; mp.isHost = false;
         setMpStatus(`Подключение к ${raw}...`);
-        const peer = new Peer({ debug: 0 });
-        mp.peer = peer;
-        peer.on('open', () => {
-            document.getElementById('mpJoinControls').style.display = 'none';
-            document.getElementById('mpLobbyInfo').style.display = 'block';
-            document.getElementById('mpCodeDisplay').textContent = raw;
-            document.getElementById('mpPlayersCount').textContent = '1 / 2';
-            const conn = peer.connect(MP_PREFIX + raw, { reliable: true });
-            setupMpConnection(conn);
-        });
-        peer.on('error', () => setMpStatus('Комната не найдена или недоступна.'));
+        connectWs((ws) => ws.send(JSON.stringify({ type: 'join', code: raw })));
     }
 
     function startMpMatchAsHost() {
-        if (!mp.isHost || !mp.conn || !mp.conn.open) return;
+        if (!mp.isHost || !mp.ws || mp.ws.readyState !== WebSocket.OPEN) return;
         if (currentDiffKey === 'practice') currentDiffKey = 'normal';
         let hostIsGranny = false;
         if (hostRolePref === 'granny') hostIsGranny = true;
